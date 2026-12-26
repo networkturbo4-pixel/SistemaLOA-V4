@@ -1,7 +1,7 @@
 export type Role = 'ADMIN' | 'MANAGER' | 'MEMBER';
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-export type NavPage = 'dashboard' | 'clients' | 'services' | 'installations' | 'settings';
+export type NavPage = 'dashboard' | 'clients' | 'services' | 'installations' | 'inventory' | 'settings';
 
 export type ButtonStyleId = 'solid' | 'soft' | 'outline' | 'ghost' | 'pill' | 'elevated';
 export type ModalStyleId = 'minimal' | 'glass' | 'bordered' | 'centered-icon' | 'split' | 'dark-card';
@@ -498,4 +498,129 @@ export interface DashboardSummary {
     database: string;
   };
   chartSeries: { label: string; valor: number }[];
+}
+
+export type InventoryProductType = 'SIMPLE' | 'BULK' | 'EPP';
+
+export interface InventoryVariantItem {
+  id: string;
+  name: string;
+  sku: string;
+  qty: number;
+  cost?: number | null;
+}
+
+export interface InventoryBulkConfig {
+  unitSku?: string;
+  allowDecimals?: boolean;
+}
+
+export interface InventoryExpiryConfig {
+  mode?: 'expiry' | 'lifespan' | 'both';
+  expiryDate?: string;
+  lifespanValue?: number;
+  lifespanUnit?: string;
+  inspectionDays?: number;
+  requiresInspection?: boolean;
+  discardCriteria?: string;
+}
+
+export interface InventoryProductItem {
+  id: string;
+  tenantId: string;
+  productType: InventoryProductType;
+  code: string;
+  skuInfinite?: boolean;
+  barcode: string;
+  name: string;
+  aliases?: string[];
+  category: string;
+  brand: string;
+  model: string;
+  unit: string;
+  stock: number;
+  minStock: number;
+  criticalStock?: number;
+  purchasePrice: number;
+  salePrice: number;
+  currency: 'PEN' | 'USD' | 'EUR';
+  location: string;
+  isFixedAsset: boolean;
+  status: 'Activo' | 'Bajo stock' | 'Agotado' | 'Inactivo';
+  description: string;
+  bulkConfig?: InventoryBulkConfig;
+  variants?: InventoryVariantItem[];
+  distinctVariantCost?: boolean;
+  expiryControlEnabled?: boolean;
+  expiryConfig?: InventoryExpiryConfig;
+  photos?: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface InventoryProductListResponse {
+  items: InventoryProductItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface InventoryCategoryItem {
+  id: string;
+  tenantId?: string;
+  name: string;
+  description: string;
+  color: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type InventoryMovementKind =
+  | 'PURCHASE'
+  | 'INSTALLATION'
+  | 'ASSIGNMENT'
+  | 'RETURN'
+  | 'ADJUSTMENT'
+  | 'DAMAGED'
+  | 'OBSERVATION';
+
+export interface InventoryMovementItem {
+  id: string;
+  tenantId: string;
+  productId: string;
+  kind: InventoryMovementKind;
+  quantity: number;
+  unitCost: number;
+  totalCost: number;
+  status: 'COMPLETADO' | 'EN_CUSTODIA' | 'DEVUELTO' | string;
+  supplier: string;
+  invoiceNo: string;
+  clientName: string;
+  contractCode: string;
+  address: string;
+  serialMac: string;
+  staffName: string;
+  variantName: string;
+  notes: string;
+  occurredAt: string;
+  createdAt: string;
+}
+
+export interface InventoryHistoryKpis {
+  totalRegistered: number;
+  availableQty: number;
+  installedQty: number;
+  damagedQty: number;
+  observationQty: number;
+  assignedActiveQty: number;
+}
+
+export interface InventoryHistoryResponse {
+  product: InventoryProductItem | null;
+  kpis: InventoryHistoryKpis | null;
+  movements: InventoryMovementItem[];
+  purchases: InventoryMovementItem[];
+  installations: InventoryMovementItem[];
+  assignments: InventoryMovementItem[];
 }

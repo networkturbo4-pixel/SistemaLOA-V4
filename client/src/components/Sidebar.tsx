@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Users,
   Package,
+  Boxes,
   FileCheck2,
   Settings,
   ChevronsUpDown,
@@ -416,6 +417,7 @@ export function Sidebar({
             { key: 'clients', label: 'Clientes', icon: Users, show: hasPermission('clientes.ver') || hasPermission('clientes.crear') },
             { key: 'services', label: 'Servicios', icon: Package, show: hasPermission('servicios.ver') || hasPermission('servicios.crear') },
             { key: 'installations', label: 'Actas', icon: FileCheck2, show: hasPermission('actas.ver') || hasPermission('actas.crear') },
+            { key: 'inventory', label: 'Inventario', icon: Boxes, show: hasPermission('inventario.ver') || hasPermission('inventario.crear') },
             { key: 'settings', label: 'Configuración', icon: Settings, show: canViewSettings },
           ] as const
         )

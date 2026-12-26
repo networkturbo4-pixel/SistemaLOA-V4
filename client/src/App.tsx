@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LayoutDashboard, Users, Package, FileCheck2, Settings, Plus } from 'lucide-react';
+import { LayoutDashboard, Users, Package, Boxes, FileCheck2, Settings, Plus } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { useDesign } from './context/DesignContext';
 import { apiRequest } from './lib/api';
@@ -11,6 +11,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { ServicesPage } from './pages/ServicesPage';
 import { InstallationsPage } from './pages/InstallationsPage';
+import { InventoryPage } from './pages/InventoryPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PublicDocumentPage } from './pages/PublicDocumentPage';
 import { ClientPortalPage, type ClientPortalSession } from './pages/ClientPortalPage';
@@ -194,6 +195,7 @@ export function App() {
                 )}
                 {page === 'services' && <ServicesPage key={user.tenantId} />}
                 {page === 'installations' && <InstallationsPage key={user.tenantId} />}
+                {page === 'inventory' && <InventoryPage key={user.tenantId} />}
                 {page === 'settings' && (
                   <SettingsPage key={user.tenantId} settings={settings} onSave={handleSaveSettings} />
                 )}
@@ -204,13 +206,14 @@ export function App() {
 
         {/* Navbar móvil inferior tipo cápsula flotante + botón + flotante a la derecha */}
         <div className="lg:hidden fixed bottom-4 left-4 right-4 z-30 flex items-center justify-between gap-3 pointer-events-none">
-          <nav className="pointer-events-auto flex-1 max-w-[320px] flex items-center gap-1 p-1.5 rounded-full bg-[var(--loa-surface)]/95 backdrop-blur-xl border border-[var(--loa-border)] shadow-[var(--loa-shadow-popover)]">
+          <nav className="pointer-events-auto flex-1 max-w-[360px] flex items-center gap-1 p-1.5 rounded-full bg-[var(--loa-surface)]/95 backdrop-blur-xl border border-[var(--loa-border)] shadow-[var(--loa-shadow-popover)]">
             {(
               [
                 { key: 'dashboard', label: 'Inicio', icon: LayoutDashboard },
                 { key: 'clients', label: 'Clientes', icon: Users },
                 { key: 'services', label: 'Servicios', icon: Package },
                 { key: 'installations', label: 'Actas', icon: FileCheck2 },
+                { key: 'inventory', label: 'Inventario', icon: Boxes },
                 { key: 'settings', label: 'Config', icon: Settings },
               ] as const
             ).map((item) => {

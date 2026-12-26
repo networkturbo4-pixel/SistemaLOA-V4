@@ -23,13 +23,18 @@ echo "[2/5] Instalando dependencias de servidor y cliente..."
 npm ci --prefix server --include=dev
 npm ci --prefix client --include=dev
 
-echo "[3/5] Generando cliente Prisma y aplicando cambios de esquema (sin borrar datos)..."
+echo "[3/5] Generando cliente Prisma, aplicando esquema y sincronizando permisos..."
 npm run db:generate
 npm run db:push
+npm run db:seed || true
 
 echo "[4/5] Compilando backend y frontend..."
 npm run build
 
-echo "[5/5] Listo."
-echo "Si usas PM2, reinicia con: pm2 restart sistema-loa-v4"
-echo "Si usas cPanel Node.js App, pulsa 'Restart' en el panel."
+echo "[5/5] Reiniciando aplicación Node.js automáticamente..."
+mkdir -p tmp
+touch tmp/restart.txt
+if command -v pm2 >/dev/null 2>&1; then
+  pm2 restart sistema-loa-v4 || true
+fi
+echo "Actualización completada y reinicio solicitado (Phusion Passenger / cPanel)."
