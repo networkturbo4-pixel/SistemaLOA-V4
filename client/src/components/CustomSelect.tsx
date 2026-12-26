@@ -20,6 +20,7 @@ interface CustomSelectProps {
   searchPlaceholder?: string;
   onSearchChange?: (query: string) => void;
   searching?: boolean;
+  compact?: boolean;
 }
 
 function useIsMobile(breakpoint = 768) {
@@ -46,6 +47,7 @@ export function CustomSelect({
   searchPlaceholder = 'Buscar opción...',
   onSearchChange,
   searching = false,
+  compact = false,
 }: CustomSelectProps) {
   const { design } = useDesign();
   const isMobile = useIsMobile(768);
@@ -159,13 +161,15 @@ export function CustomSelect({
         ref={triggerRef}
         type="button"
         onClick={() => (open ? handleClose() : setOpen(true))}
-        className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-[13.5px] transition-all cursor-pointer outline-none ${triggerClass}`}
+        className={`w-full flex items-center justify-between gap-1.5 transition-all cursor-pointer outline-none ${
+          compact ? 'h-8 px-2.5 text-[12px]' : 'px-3.5 py-2.5 text-[13.5px]'
+        } ${triggerClass}`}
       >
         <span className={`truncate text-left ${selected ? 'text-[var(--loa-text)]' : 'text-[var(--loa-text-muted)]'}`}>
           {selected ? selected.label : placeholder}
         </span>
         <ChevronDown
-          size={15}
+          size={compact ? 13 : 15}
           className={`text-[var(--loa-text-muted)] shrink-0 transition-transform duration-150 ${
             open ? 'rotate-180' : ''
           }`}
@@ -278,7 +282,7 @@ export function CustomSelect({
                   style={{
                     position: 'fixed',
                     left: coords.left,
-                    width: coords.width,
+                    width: compact ? Math.max(coords.width, 148) : coords.width,
                     top: coords.top,
                     bottom: coords.bottom,
                     zIndex: 9999,

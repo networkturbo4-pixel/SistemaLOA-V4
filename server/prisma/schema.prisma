@@ -38,7 +38,9 @@ model Tenant {
   services         Service[]
   clients          Client[]
   installationActs InstallationAct[]
-  receipts         Receipt[]
+  receipts            Receipt[]
+  inventoryItems      InventoryProduct[]
+  inventoryCategories InventoryCategory[]
 }
 
 model WorkspaceSettings {
@@ -303,5 +305,86 @@ model InstallationAct {
   updatedAt DateTime @updatedAt
 
   @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+model InventoryProduct {
+  id                   String   @id @default(cuid())
+  tenantId             String
+  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  productType          String   @default("SIMPLE") // SIMPLE | BULK | EPP
+  code                 String
+  skuInfinite          Boolean  @default(false)
+  barcode              String   @default("")
+  name                 String
+  aliases              Json     @default("[]")
+  category             String   @default("General")
+  brand                String   @default("")
+  model                String   @default("")
+  unit                 String   @default("Unidad")
+  stock                Decimal  @default(0) @db.Decimal(12, 2)
+  minStock             Decimal  @default(0) @db.Decimal(12, 2)
+  criticalStock        Decimal  @default(0) @db.Decimal(12, 2)
+  purchasePrice        Decimal  @default(0) @db.Decimal(12, 2)
+  salePrice            Decimal  @default(0) @db.Decimal(12, 2)
+  currency             String   @default("PEN") // PEN | USD | EUR
+  location             String   @default("Almacén Principal")
+  isFixedAsset         Boolean  @default(false)
+  status               String   @default("Activo") // Activo | Bajo stock | Agotado | Inactivo
+  description          String   @default("")
+  bulkConfig           Json     @default("{}")
+  variants             Json     @default("[]")
+  distinctVariantCost  Boolean  @default(false)
+  expiryControlEnabled Boolean  @default(false)
+  expiryConfig         Json     @default("{}")
+  photos               Json     @default("[]")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  movements InventoryMovement[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+model InventoryMovement {
+  id           String           @id @default(cuid())
+  tenantId     String
+  productId    String
+  product      InventoryProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  // PURCHASE | INSTALLATION | ASSIGNMENT | RETURN | ADJUSTMENT | DAMAGED | OBSERVATION
+  kind         String
+  quantity     Decimal          @default(0) @db.Decimal(12, 2)
+  unitCost     Decimal          @default(0) @db.Decimal(12, 2)
+  totalCost    Decimal          @default(0) @db.Decimal(12, 2)
+  status       String           @default("COMPLETADO") // COMPLETADO | EN_CUSTODIA | DEVUELTO
+  // Campos según tipo
+  supplier     String           @default("")
+  invoiceNo    String           @default("")
+  clientName   String           @default("")
+  contractCode String           @default("")
+  address      String           @default("")
+  serialMac    String           @default("")
+  staffName    String           @default("")
+  variantName  String           @default("")
+  notes        String           @default("")
+  occurredAt   DateTime         @default(now())
+  createdAt    DateTime         @default(now())
+
+  @@index([tenantId])
+  @@index([productId])
+}
+
+model InventoryCategory {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  description String   @default("")
+  color       String   @default("#2563EB")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([tenantId, name])
   @@index([tenantId])
 }
