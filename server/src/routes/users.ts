@@ -107,10 +107,10 @@ router.get('/', requireAuth, requirePermission('usuarios.ver'), async (req: Auth
       ...(q
         ? {
             OR: [
-              { name: { contains: q, mode: 'insensitive' } },
-              { email: { contains: q, mode: 'insensitive' } },
-              { title: { contains: q, mode: 'insensitive' } },
-              { documentId: { contains: q, mode: 'insensitive' } },
+              { name: { contains: q } },
+              { email: { contains: q } },
+              { title: { contains: q } },
+              { documentId: { contains: q } },
             ],
           }
         : {}),

@@ -62,12 +62,12 @@ router.get(
         ...(q
           ? {
               OR: [
-                { name: { contains: q, mode: 'insensitive' } },
-                { docNumber: { contains: q, mode: 'insensitive' } },
-                { email: { contains: q, mode: 'insensitive' } },
-                { phonePrimary: { contains: q, mode: 'insensitive' } },
-                { address: { contains: q, mode: 'insensitive' } },
-                { city: { contains: q, mode: 'insensitive' } },
+                { name: { contains: q } },
+                { docNumber: { contains: q } },
+                { email: { contains: q } },
+                { phonePrimary: { contains: q } },
+                { address: { contains: q } },
+                { city: { contains: q } },
               ],
             }
           : {}),

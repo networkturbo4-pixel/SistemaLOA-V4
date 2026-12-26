@@ -92,13 +92,13 @@ router.get('/', requireAuth, requirePermission('actas.ver', 'clientes.ver'), asy
       ...(q
         ? {
             OR: [
-              { code: { contains: q, mode: 'insensitive' } },
-              { clientName: { contains: q, mode: 'insensitive' } },
-              { clientDoc: { contains: q, mode: 'insensitive' } },
-              { installAddress: { contains: q, mode: 'insensitive' } },
-              { district: { contains: q, mode: 'insensitive' } },
-              { napBox: { contains: q, mode: 'insensitive' } },
-              { qrLabel: { contains: q, mode: 'insensitive' } },
+              { code: { contains: q } },
+              { clientName: { contains: q } },
+              { clientDoc: { contains: q } },
+              { installAddress: { contains: q } },
+              { district: { contains: q } },
+              { napBox: { contains: q } },
+              { qrLabel: { contains: q } },
             ],
           }
         : {}),

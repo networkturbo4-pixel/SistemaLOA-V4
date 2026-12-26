@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mysql"
   url      = env("DATABASE_URL")
 }
 
@@ -17,9 +17,9 @@ model Tenant {
   id        String   @id @default(cuid())
   name      String
   slug        String   @unique
-  logoUrl     String?
-  logoDarkUrl String?
-  faviconUrl  String?
+  logoUrl     String?  @db.LongText
+  logoDarkUrl String?  @db.LongText
+  faviconUrl  String?  @db.LongText
   ruc         String   @default("")
   address   String   @default("")
   phone     String   @default("")
@@ -87,7 +87,7 @@ model User {
   roleId       String?
   roleDef      RoleDefinition? @relation(fields: [roleId], references: [id], onDelete: SetNull)
   title        String          @default("Miembro del equipo")
-  avatarUrl    String?
+  avatarUrl    String?         @db.LongText
   isAway       Boolean         @default(false)
   isActive     Boolean         @default(true)
 
@@ -295,9 +295,9 @@ model InstallationAct {
   notes     String @default("")
 
   // 07 Firmas digitales
-  clientSignature  String @default("")
+  clientSignature  String @db.LongText
   clientSignerName String @default("")
-  techSignature    String @default("")
+  techSignature    String @db.LongText
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

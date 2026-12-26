@@ -4,7 +4,7 @@ set -euo pipefail
 # Actualización segura en producción (VPS / cPanel)
 # Actualiza el código desde GitHub SIN borrar server/.env ni datos de PostgreSQL.
 
-BRANCH="${GITHUB_BRANCH:-main}"
+BRANCH="${GITHUB_BRANCH:-cpanel-mysql}"
 
 echo "=========================================="
 echo " Actualizando SISTEMA LOA V4 (${BRANCH})"

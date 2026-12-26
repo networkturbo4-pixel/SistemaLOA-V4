@@ -6,7 +6,7 @@ import { requireAuth, requirePermission, type AuthRequest } from '../middleware/
 const router = Router();
 const APP_VERSION = '4.0.0';
 const DEFAULT_GITHUB_REPO = 'networkturbo4-pixel/SistemaLOA-V4';
-const DEFAULT_GITHUB_BRANCH = 'main';
+const DEFAULT_GITHUB_BRANCH = 'cpanel-mysql';
 
 function getUpdateConfig() {
   const repo = (process.env.GITHUB_REPO || DEFAULT_GITHUB_REPO).trim();

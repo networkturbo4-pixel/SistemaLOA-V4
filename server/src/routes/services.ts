@@ -46,10 +46,10 @@ router.get(
         ...(q
           ? {
               OR: [
-                { name: { contains: q, mode: 'insensitive' } },
-                { internalCode: { contains: q, mode: 'insensitive' } },
-                { category: { contains: q, mode: 'insensitive' } },
-                { description: { contains: q, mode: 'insensitive' } },
+                { name: { contains: q } },
+                { internalCode: { contains: q } },
+                { category: { contains: q } },
+                { description: { contains: q } },
               ],
             }
           : {}),

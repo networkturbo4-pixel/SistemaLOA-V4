@@ -43,7 +43,7 @@ app.get('/api/health', async (_req, res) => {
     res.json({
       ok: true,
       service: 'SISTEMA LOA V4 API',
-      database: 'PostgreSQL conectado',
+      database: 'MySQL conectado',
       multiTenant: true,
       timestamp: new Date().toISOString(),
     });

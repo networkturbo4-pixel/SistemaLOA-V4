@@ -30,9 +30,9 @@ router.get(
         tenantId,
         isActive: true,
         OR: [
-          { provider: { contains: 'facturalo', mode: 'insensitive' } },
-          { name: { contains: 'facturalo', mode: 'insensitive' } },
-          { baseUrl: { contains: 'facturalo.pe', mode: 'insensitive' } },
+          { provider: { contains: 'facturalo' } },
+          { name: { contains: 'facturalo' } },
+          { baseUrl: { contains: 'facturalo.pe' } },
         ],
       },
       orderBy: { updatedAt: 'desc' },

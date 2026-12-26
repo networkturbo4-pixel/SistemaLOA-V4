@@ -144,7 +144,7 @@ router.post('/login', async (req, res) => {
   const client = await prisma.client.findFirst({
     where: {
       docType: { in: ['DNI', 'CE'] },
-      docNumber: { equals: doc, mode: 'insensitive' },
+      docNumber: { equals: doc },
       tenant: { isActive: true },
     },
     select: { id: true, tenantId: true, docNumber: true },
