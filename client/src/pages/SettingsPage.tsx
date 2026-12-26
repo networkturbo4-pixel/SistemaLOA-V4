@@ -267,6 +267,10 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
   const [backupLogs, setBackupLogs] = useState<BackupLog[]>([]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateStage, setUpdateStage] = useState(0); // 0..4 en curso, 5 completado
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateDoneMsg, setUpdateDoneMsg] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<{
     repo: string;
     branch: string;
@@ -799,27 +803,62 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
     }
   };
 
+  const UPDATE_STEPS = [
+    { label: 'Descargando cambios desde GitHub', detail: 'git fetch & pull' },
+    { label: 'Instalando dependencias', detail: 'npm ci (servidor y cliente)' },
+    { label: 'Actualizando base de datos', detail: 'Prisma generate & db push' },
+    { label: 'Compilando aplicación', detail: 'Build de TypeScript y Vite' },
+    { label: 'Reiniciando servidor Node.js', detail: 'Passenger / recarga automática' },
+  ];
+
+  const startUpdateFlow = async () => {
+    setApplyingUpdate(true);
+    setUpdateModalOpen(true);
+    setUpdateError(null);
+    setUpdateDoneMsg(null);
+    setUpdateStage(0);
+
+    // Avanzar etapas visualmente mientras corre scripts/update-production.sh
+    const t1 = window.setTimeout(() => setUpdateStage((s) => (s < 1 ? 1 : s)), 3000);
+    const t2 = window.setTimeout(() => setUpdateStage((s) => (s < 2 ? 2 : s)), 12000);
+    const t3 = window.setTimeout(() => setUpdateStage((s) => (s < 3 ? 3 : s)), 20000);
+    const t4 = window.setTimeout(() => setUpdateStage((s) => (s < 4 ? 4 : s)), 32000);
+
+    try {
+      const res = await apiRequest<{ ok: boolean; message: string }>('/backups/apply-update', {
+        method: 'POST',
+      });
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearTimeout(t4);
+      setUpdateStage(5);
+      setUpdateDoneMsg(res.message || 'Actualización aplicada correctamente.');
+      showToast('Sistema actualizado. Recargando...', 'success');
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 2800);
+    } catch (err) {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearTimeout(t4);
+      const msg = err instanceof Error ? err.message : 'No se pudo aplicar la actualización';
+      setUpdateError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setApplyingUpdate(false);
+    }
+  };
+
   const handleApplyUpdate = () => {
     confirmAction({
       title: 'Actualizar sistema ahora',
       description:
         'Se descargará el último commit de GitHub, se aplicarán los cambios de base de datos sin borrar tus datos, se recompilará y se reiniciará Node.js automáticamente.',
       confirmText: 'Actualizar ahora',
-      onConfirm: async () => {
-        setApplyingUpdate(true);
-        try {
-          const res = await apiRequest<{ ok: boolean; message: string }>('/backups/apply-update', {
-            method: 'POST',
-          });
-          showToast(res.message || 'Actualización aplicada. Recargando...', 'success');
-          setTimeout(() => {
-            window.location.reload();
-          }, 3500);
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : 'No se pudo aplicar la actualización', 'error');
-        } finally {
-          setApplyingUpdate(false);
-        }
+      onConfirm: () => {
+        void startUpdateFlow();
       },
     });
   };
@@ -3035,6 +3074,129 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL: PROGRESO DE ACTUALIZACIÓN */}
+      {updateModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/45 backdrop-blur-sm">
+          <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden animate-sleek-in p-5 sm:p-6 space-y-5">
+            {/* Header con spinner moderno */}
+            <div className="flex flex-col items-center text-center space-y-3">
+              {updateError ? (
+                <div className="w-16 h-16 rounded-full bg-rose-500/12 border border-rose-500/30 flex items-center justify-center text-rose-500">
+                  <AlertCircle size={30} />
+                </div>
+              ) : updateStage >= 5 ? (
+                <div className="w-16 h-16 rounded-full bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center text-emerald-500">
+                  <CheckCircle2 size={30} />
+                </div>
+              ) : (
+                <div className="relative w-16 h-16 flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-full border-4 border-[var(--loa-border)]" />
+                  <div
+                    className="absolute inset-0 rounded-full border-4 border-transparent animate-spin"
+                    style={{ borderTopColor: 'var(--loa-accent)', borderRightColor: 'var(--loa-accent)' }}
+                  />
+                  <RefreshCw size={22} className="text-[var(--loa-accent)] animate-pulse" />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <h3 className="text-[16.5px] font-semibold text-[var(--loa-text)]">
+                  {updateError
+                    ? 'Error al actualizar'
+                    : updateStage >= 5
+                      ? '¡Actualización completada!'
+                      : 'Actualizando sistema...'}
+                </h3>
+                <p className="text-[12.5px] text-[var(--loa-text-muted)]">
+                  {updateError
+                    ? updateError
+                    : updateStage >= 5
+                      ? `${updateDoneMsg || 'Cambios aplicados.'} Recargando en unos segundos...`
+                      : UPDATE_STEPS[Math.min(updateStage, UPDATE_STEPS.length - 1)]?.label}
+                </p>
+              </div>
+            </div>
+
+            {/* Barra de progreso */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11.5px] font-medium text-[var(--loa-text-muted)]">
+                <span>Progreso</span>
+                <span className="font-mono text-[var(--loa-text)]">
+                  {updateError
+                    ? `${Math.min(95, (updateStage + 1) * 18)}%`
+                    : updateStage >= 5
+                      ? '100%'
+                      : `${Math.min(92, (updateStage + 1) * 18)}%`}
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-[var(--loa-surface-muted)] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-700 ease-out ${
+                    updateError
+                      ? 'bg-rose-500'
+                      : updateStage >= 5
+                        ? 'bg-emerald-500'
+                        : 'bg-[var(--loa-accent)]'
+                  }`}
+                  style={{
+                    width: updateStage >= 5 ? '100%' : `${Math.min(92, (updateStage + 1) * 18)}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Lista de pasos */}
+            <div className="space-y-2">
+              {UPDATE_STEPS.map((st, idx) => {
+                const done = updateStage > idx || updateStage >= 5;
+                const active = !updateError && updateStage === idx && updateStage < 5;
+                const failed = Boolean(updateError) && updateStage === idx;
+                return (
+                  <div
+                    key={st.label}
+                    className={`px-3 py-2.5 rounded-xl border flex items-center gap-3 transition-colors ${
+                      active
+                        ? 'border-[var(--loa-accent)]/40 bg-[var(--loa-accent-soft)]/35'
+                        : done
+                          ? 'border-emerald-500/20 bg-emerald-500/5'
+                          : failed
+                            ? 'border-rose-500/30 bg-rose-500/8'
+                            : 'border-[var(--loa-border)] bg-[var(--loa-surface)] opacity-60'
+                    }`}
+                  >
+                    {done ? (
+                      <CheckCircle2 size={16} className="text-emerald-500 shrink-0" />
+                    ) : active ? (
+                      <Loader2 size={16} className="text-[var(--loa-accent)] animate-spin shrink-0" />
+                    ) : failed ? (
+                      <AlertCircle size={16} className="text-rose-500 shrink-0" />
+                    ) : (
+                      <span className="w-4 h-4 rounded-full border-2 border-[var(--loa-border-strong)] shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[12.5px] font-medium text-[var(--loa-text)] truncate">{st.label}</p>
+                      <p className="text-[11px] text-[var(--loa-text-muted)] truncate">{st.detail}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {updateError && (
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => setUpdateModalOpen(false)}
+                  className={primaryBtn.className}
+                  style={primaryBtn.style}
+                >
+                  Cerrar
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
