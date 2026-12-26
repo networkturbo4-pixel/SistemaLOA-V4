@@ -7,9 +7,9 @@ const router = Router();
 
 const DEFAULT_OCTUVIA_BASE_URL = 'https://api.octuvia.com/v1';
 
-const VIEW_PERMS = ['mensajes.ver', 'mensajes.enviar', 'mensajes.gestionar'];
-const SEND_PERMS = ['mensajes.enviar', 'mensajes.gestionar'];
-const MANAGE_PERMS = ['mensajes.gestionar'];
+const VIEW_PERMS = ['mensajes.ver', 'mensajes.enviar', 'mensajes.gestionar', 'api.gestionar'];
+const SEND_PERMS = ['mensajes.enviar', 'mensajes.gestionar', 'api.gestionar'];
+const MANAGE_PERMS = ['mensajes.gestionar', 'api.gestionar'];
 
 async function getOctuviaConnection(tenantId: string) {
   return prisma.apiConnection.findFirst({
