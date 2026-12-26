@@ -242,6 +242,7 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
   const [version, setVersion] = useState('4.0.0');
   const [backupLogs, setBackupLogs] = useState<BackupLog[]>([]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<{
     repo: string;
     branch: string;
@@ -624,6 +625,31 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
     } finally {
       setCheckingUpdate(false);
     }
+  };
+
+  const handleApplyUpdate = () => {
+    confirmAction({
+      title: 'Actualizar sistema ahora',
+      description:
+        'Se descargará el último commit de GitHub, se aplicarán los cambios de base de datos sin borrar tus datos, se recompilará y se reiniciará Node.js automáticamente.',
+      confirmText: 'Actualizar ahora',
+      onConfirm: async () => {
+        setApplyingUpdate(true);
+        try {
+          const res = await apiRequest<{ ok: boolean; message: string }>('/backups/apply-update', {
+            method: 'POST',
+          });
+          showToast(res.message || 'Actualización aplicada. Recargando...', 'success');
+          setTimeout(() => {
+            window.location.reload();
+          }, 3500);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'No se pudo aplicar la actualización', 'error');
+        } finally {
+          setApplyingUpdate(false);
+        }
+      },
+    });
   };
 
   const inputCls =
@@ -2236,7 +2262,17 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                         </p>
                       )}
                       {updateInfo.updateAvailable && (
-                        <div className="pt-1 flex flex-wrap items-center gap-2">
+                        <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={handleApplyUpdate}
+                            disabled={applyingUpdate}
+                            className={`!h-9 !px-3.5 !text-[12.5px] ${primaryBtn.className}`}
+                            style={primaryBtn.style}
+                          >
+                            <Download size={14} className={applyingUpdate ? 'animate-bounce' : ''} />
+                            {applyingUpdate ? 'Actualizando...' : 'Actualizar ahora'}
+                          </button>
                           <code className="px-2 py-1 rounded-lg bg-[var(--loa-surface-muted)] text-[11.5px] text-[var(--loa-text)]">
                             bash scripts/update-production.sh
                           </code>
