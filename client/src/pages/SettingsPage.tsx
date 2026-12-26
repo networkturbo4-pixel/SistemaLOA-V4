@@ -24,6 +24,17 @@ import {
   Loader2,
   Pencil,
   CreditCard,
+  MessageSquare,
+  Globe,
+  Mail,
+  Webhook,
+  Power,
+  CheckCircle2,
+  AlertCircle,
+  Copy,
+  Check,
+  Play,
+  RotateCw,
 } from 'lucide-react';
 import type {
   ApiConnection,
@@ -233,10 +244,22 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
   // API connections state
   const [connections, setConnections] = useState<ApiConnection[]>([]);
   const [apiModal, setApiModal] = useState(false);
+  const [editingApiId, setEditingApiId] = useState<string | null>(null);
   const [cName, setCName] = useState('');
-  const [cProvider, setCProvider] = useState('WhatsApp API');
+  const [cProvider, setCProvider] = useState('Octuvia');
   const [cUrl, setCUrl] = useState('');
   const [cKey, setCKey] = useState('');
+  const [testingApiId, setTestingApiId] = useState<string | null>(null);
+  const [testingDraftApi, setTestingDraftApi] = useState(false);
+  const [draftTestStatus, setDraftTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingApi, setSavingApi] = useState(false);
+  const [copiedWebhookId, setCopiedWebhookId] = useState<string | null>(null);
+  const [octuviaWhModal, setOctuviaWhModal] = useState(false);
+  const [octuviaWhList, setOctuviaWhList] = useState<any[]>([]);
+  const [loadingOctuviaWh, setLoadingOctuviaWh] = useState(false);
+  const [newWhDesc, setNewWhDesc] = useState('SISTEMA LOA');
+  const [newWhEvents, setNewWhEvents] = useState('message.*,account.*,whatsapp.*');
+  const [createdWhSecret, setCreatedWhSecret] = useState('');
 
   // Backup & updates state
   const [version, setVersion] = useState('4.0.0');
@@ -525,28 +548,171 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
     });
   };
 
-  const handleCreateApi = async (e: FormEvent) => {
-    e.preventDefault();
+  const openCreateApi = (preset?: { name: string; provider: string; baseUrl: string }) => {
+    setEditingApiId(null);
+    setCName(preset?.name ?? '');
+    setCProvider(preset?.provider ?? 'Octuvia');
+    setCUrl(preset?.baseUrl ?? '');
+    setCKey('');
+    setDraftTestStatus(null);
+    setApiModal(true);
+  };
+
+  const openEditApi = (conn: ApiConnection) => {
+    setEditingApiId(conn.id);
+    setCName(conn.name);
+    setCProvider(conn.provider);
+    setCUrl(conn.baseUrl || '');
+    setCKey('');
+    setDraftTestStatus(null);
+    setApiModal(true);
+  };
+
+  const handleTestDraftApi = async () => {
+    setTestingDraftApi(true);
+    setDraftTestStatus(null);
     try {
-      await apiRequest('/connections', {
+      const res = await apiRequest<{ ok: boolean; status: string }>('/connections/test-draft', {
         method: 'POST',
-        body: JSON.stringify({ name: cName, provider: cProvider, baseUrl: cUrl, apiKey: cKey }),
+        body: JSON.stringify({
+          id: editingApiId || undefined,
+          provider: cProvider,
+          baseUrl: cUrl.trim(),
+          apiKey: cKey.trim(),
+        }),
       });
+      setDraftTestStatus({ ok: res.ok, text: res.status });
+      showToast(res.status, res.ok ? 'success' : 'warning');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al probar conexión';
+      setDraftTestStatus({ ok: false, text: msg });
+      showToast(msg, 'error');
+    } finally {
+      setTestingDraftApi(false);
+    }
+  };
+
+  const getOctuviaWebhookUrl = () => {
+    const slug = tenant?.slug || currentUser?.tenant?.slug || '';
+    if (!slug || typeof window === 'undefined') return '';
+    return `${window.location.origin}/api/octuvia/webhook/${slug}`;
+  };
+
+  const handleCopyWebhook = async (url: string, tag: string) => {
+    if (!url) return;
+    await navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedWebhookId(tag);
+    showToast('URL de webhook copiada', 'success');
+    setTimeout(() => setCopiedWebhookId(null), 1800);
+  };
+
+  const openOctuviaWebhooksModal = async () => {
+    setOctuviaWhModal(true);
+    setCreatedWhSecret('');
+    setLoadingOctuviaWh(true);
+    try {
+      const res = await apiRequest<any>('/octuvia/webhook-endpoints');
+      const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : Array.isArray(res?.endpoints) ? res.endpoints : [];
+      setOctuviaWhList(list);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al cargar webhooks de Octuvia', 'error');
+      setOctuviaWhList([]);
+    } finally {
+      setLoadingOctuviaWh(false);
+    }
+  };
+
+  const handleRegisterOctuviaWebhook = async (e: FormEvent) => {
+    e.preventDefault();
+    const webhookUrl = getOctuviaWebhookUrl();
+    if (!webhookUrl) {
+      showToast('No se encontró la URL webhook del tenant', 'warning');
+      return;
+    }
+    try {
+      const res = await apiRequest<any>('/octuvia/webhook-endpoints', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: webhookUrl,
+          description: newWhDesc.trim() || 'SISTEMA LOA',
+          events: newWhEvents.split(',').map((s) => s.trim()).filter(Boolean),
+        }),
+      });
+      const secret = res?.secret || res?.signing_secret || res?.data?.secret || '';
+      if (secret) setCreatedWhSecret(secret);
+      showToast('Webhook registrado en Octuvia', 'success');
+      await openOctuviaWebhooksModal();
+      if (secret) setCreatedWhSecret(secret);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al registrar webhook', 'error');
+    }
+  };
+
+  const handleSaveApi = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingApi(true);
+    try {
+      if (editingApiId) {
+        const payload: Record<string, unknown> = {
+          name: cName.trim(),
+          provider: cProvider,
+          baseUrl: cUrl.trim(),
+        };
+        if (cKey.trim()) payload.apiKey = cKey.trim();
+        await apiRequest(`/connections/${editingApiId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        showToast('Conexión API actualizada', 'success');
+      } else {
+        await apiRequest('/connections', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: cName.trim(),
+            provider: cProvider,
+            baseUrl: cUrl.trim(),
+            apiKey: cKey.trim(),
+          }),
+        });
+        showToast('Conexión API registrada', 'success');
+      }
+      setEditingApiId(null);
       setCName('');
       setCUrl('');
       setCKey('');
       setApiModal(false);
       await loadSettingsData();
-      showToast('Conexión API registrada', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al registrar API', 'error');
+      showToast(err instanceof Error ? err.message : 'Error al guardar API', 'error');
+    } finally {
+      setSavingApi(false);
+    }
+  };
+
+  const handleToggleApi = async (conn: ApiConnection) => {
+    try {
+      await apiRequest(`/connections/${conn.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !conn.isActive }),
+      });
+      await loadSettingsData();
+      showToast(conn.isActive ? 'Conexión pausada' : 'Conexión activada', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo actualizar el estado', 'error');
     }
   };
 
   const handleTestApi = async (id: string) => {
-    await apiRequest(`/connections/${id}/test`, { method: 'POST' });
-    await loadSettingsData();
-    showToast('Prueba de conexión ejecutada', 'info');
+    setTestingApiId(id);
+    try {
+      const res = await apiRequest<{ connection: ApiConnection }>(`/connections/${id}/test`, { method: 'POST' });
+      await loadSettingsData();
+      showToast(res.connection?.lastStatus || 'Prueba de conexión ejecutada', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al probar conexión', 'error');
+    } finally {
+      setTestingApiId(null);
+    }
   };
 
   const handleDeleteApi = (conn: ApiConnection) => {
@@ -2124,88 +2290,267 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setCName('Facturalo.pe (DNI / RUC)');
-                    setCProvider('Facturalo.pe');
-                    setCUrl('https://api.facturalo.pe/api/v3');
-                    setCKey('');
-                    setApiModal(true);
-                  }}
+                  onClick={() =>
+                    openCreateApi({
+                      name: 'Octuvia (Mensajería Omnicanal)',
+                      provider: 'Octuvia',
+                      baseUrl: 'https://api.octuvia.com/v1',
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MessageSquare size={14} className="text-violet-500" />
+                  Configurar Octuvia
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCreateApi({
+                      name: 'Facturalo.pe (DNI / RUC)',
+                      provider: 'Facturalo.pe',
+                      baseUrl: 'https://api.facturalo.pe/api/v3',
+                    })
+                  }
                   className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plug size={14} className="text-[var(--loa-accent)]" />
                   Configurar Facturalo.pe
                 </button>
-                <button onClick={() => setApiModal(true)} className={primaryBtn.className} style={primaryBtn.style}>
+                <button
+                  type="button"
+                  onClick={() => openCreateApi()}
+                  className={primaryBtn.className}
+                  style={primaryBtn.style}
+                >
                   <Plus size={15} />
                   Nueva conexión
                 </button>
               </div>
 
-              <div className="loa-card divide-y divide-[var(--loa-border)]">
-                {connections.length === 0 ? (
-                  <div className="py-14 px-6 flex flex-col items-center text-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-[var(--loa-surface-muted)] flex items-center justify-center text-[var(--loa-text-muted)]">
-                      <Plug size={22} strokeWidth={1.65} />
-                    </div>
-                    <p className="text-[14px] font-medium text-[var(--loa-text)]">
-                      Sin conexiones API configuradas
-                    </p>
-                    <p className="text-[12.5px] text-[var(--loa-text-muted)] max-w-xs">
-                      Conecta WhatsApp, Stripe, correo SMTP o webhooks externos para este tenant.
-                    </p>
-                    <button onClick={() => setApiModal(true)} className={primaryBtn.className} style={primaryBtn.style}>
+              {connections.length === 0 ? (
+                <div className="loa-card py-14 px-6 flex flex-col items-center text-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-[var(--loa-surface-muted)] flex items-center justify-center text-[var(--loa-text-muted)]">
+                    <Plug size={22} strokeWidth={1.65} />
+                  </div>
+                  <p className="text-[14px] font-medium text-[var(--loa-text)]">
+                    Sin conexiones API configuradas
+                  </p>
+                  <p className="text-[12.5px] text-[var(--loa-text-muted)] max-w-sm">
+                    Conecta Octuvia (WhatsApp, Messenger, Instagram, TikTok), Facturalo.pe (DNI/RUC), pasarelas de pago o webhooks externos.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openCreateApi({
+                          name: 'Octuvia (Mensajería Omnicanal)',
+                          provider: 'Octuvia',
+                          baseUrl: 'https://api.octuvia.com/v1',
+                        })
+                      }
+                      className={primaryBtn.className}
+                      style={primaryBtn.style}
+                    >
+                      <MessageSquare size={15} />
+                      Conectar Octuvia
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openCreateApi()}
+                      className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                    >
                       <Plus size={15} />
-                      Agregar primera conexión
+                      Otra conexión
                     </button>
                   </div>
-                ) : (
-                  connections.map((conn) => {
+                </div>
+              ) : (
+                <div className={`grid gap-4 ${getCardGridClass()}`}>
+                  {connections.map((conn) => {
+                    const isOctuvia = /octuvia/i.test(conn.provider) || /octuvia\.com/i.test(conn.baseUrl || '');
+                    const isFacturalo = /facturalo/i.test(conn.provider) || /facturalo\.pe/i.test(conn.baseUrl || '');
+                    const isSmtp = /smtp|correo|mail/i.test(conn.provider);
+                    const isWebhook = /webhook/i.test(conn.provider);
+                    const isStripe = /stripe/i.test(conn.provider);
+
+                    const ProviderIcon = isOctuvia
+                      ? MessageSquare
+                      : isFacturalo
+                        ? Plug
+                        : isSmtp
+                          ? Mail
+                          : isWebhook
+                            ? Webhook
+                            : isStripe
+                              ? CreditCard
+                              : Globe;
+
+                    const iconBg = isOctuvia
+                      ? 'bg-violet-500/12 text-violet-600 dark:text-violet-400'
+                      : isFacturalo
+                        ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400'
+                        : isStripe
+                          ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-400'
+                          : isSmtp
+                            ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
+                            : 'bg-[var(--loa-surface-muted)] text-[var(--loa-text-secondary)]';
+
+                    const statusOk = /conectado|configurada|200|201|204/i.test(conn.lastStatus || '');
+                    const statusErr = /error|sin respuesta|falta|401|403|404|500/i.test(conn.lastStatus || '');
+
                     return (
                       <div
                         key={conn.id}
-                        className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0"
+                        className="loa-card p-5 flex flex-col justify-between gap-4 min-w-0 transition-colors"
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span className="text-[14.5px] font-semibold text-[var(--loa-text)]">{conn.name}</span>
-                            <span className="px-2 py-0.5 rounded-md bg-[var(--loa-surface-muted)] text-[11px] font-medium text-[var(--loa-text-secondary)]">
-                              {conn.provider}
+                        <div className="space-y-3.5 min-w-0">
+                          {/* Header del card */}
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconBg}`}>
+                                <ProviderIcon size={18} strokeWidth={1.85} />
+                              </div>
+                              <div className="min-w-0">
+                                <h4 className="text-[14.5px] font-semibold text-[var(--loa-text)] break-words leading-snug">
+                                  {conn.name}
+                                </h4>
+                                <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md bg-[var(--loa-surface-muted)] text-[11px] font-medium text-[var(--loa-text-secondary)]">
+                                  {conn.provider}
+                                </span>
+                              </div>
+                            </div>
+                            <span className={getBadgeClasses(conn.isActive ? 'mint' : 'neutral')}>
+                              {conn.isActive ? 'Activa' : 'Pausada'}
                             </span>
                           </div>
-                          <p className="text-[12.5px] text-[var(--loa-text-muted)] truncate">
-                            {conn.baseUrl || 'Sin endpoint definido'} · Estado: {conn.lastStatus}
-                          </p>
-                          {conn.apiKey && (
-                            <div className="flex items-center gap-2 text-[12px] font-mono text-[var(--loa-text-secondary)]">
-                              <span>{conn.apiKey}</span>
-                              <span className="text-[10.5px] font-sans px-1.5 py-0.5 rounded bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)]">
-                                Protegida en servidor
+
+                          {/* Detalles de configuración */}
+                          <div className="space-y-2 pt-2 border-t border-[var(--loa-border)]">
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-medium text-[var(--loa-text-muted)]">
+                                Endpoint / URL Base
+                              </p>
+                              <p className="text-[12.5px] font-mono text-[var(--loa-text-secondary)] truncate mt-0.5" title={conn.baseUrl || ''}>
+                                {conn.baseUrl || 'Sin endpoint definido'}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-medium text-[var(--loa-text-muted)]">
+                                  API Key / Token
+                                </p>
+                                <p className="text-[12px] font-mono text-[var(--loa-text-secondary)] truncate mt-0.5">
+                                  {conn.apiKey || 'No configurada'}
+                                </p>
+                              </div>
+                              {conn.apiKey && (
+                                <span className="shrink-0 text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)]">
+                                  Protegida
+                                </span>
+                              )}
+                            </div>
+
+                            {isOctuvia && (
+                              <div className="pt-2 mt-2 border-t border-[var(--loa-border)] space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-[11px] font-medium text-[var(--loa-text-muted)]">
+                                    Webhook URL (Octuvia)
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyWebhook(getOctuviaWebhookUrl(), conn.id)}
+                                    className="text-[11px] font-medium text-[var(--loa-accent)] hover:underline flex items-center gap-1 cursor-pointer"
+                                  >
+                                    {copiedWebhookId === conn.id ? <Check size={11} /> : <Copy size={11} />}
+                                    {copiedWebhookId === conn.id ? 'Copiada' : 'Copiar'}
+                                  </button>
+                                </div>
+                                <p className="text-[11px] font-mono text-[var(--loa-text-secondary)] truncate bg-[var(--loa-surface-muted)] px-2.5 py-1.5 rounded-lg" title={getOctuviaWebhookUrl()}>
+                                  {getOctuviaWebhookUrl() || 'Sin slug de tenant'}
+                                </p>
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-1.5 pt-1 text-[12px]">
+                              {statusOk ? (
+                                <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
+                              ) : statusErr ? (
+                                <AlertCircle size={14} className="text-rose-500 shrink-0" />
+                              ) : (
+                                <Activity size={14} className="text-[var(--loa-text-muted)] shrink-0" />
+                              )}
+                              <span className="text-[var(--loa-text-secondary)] truncate">
+                                {conn.lastStatus || 'Sin probar'}
                               </span>
                             </div>
-                          )}
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            onClick={() => handleTestApi(conn.id)}
-                            className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Activity size={14} />
-                            Probar
-                          </button>
-                          <button
-                            onClick={() => handleDeleteApi(conn)}
-                            className="p-2 rounded-xl text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                        {/* Acciones del card */}
+                        <div className="pt-3 border-t border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleTestApi(conn.id)}
+                              disabled={testingApiId === conn.id}
+                              className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              {testingApiId === conn.id ? (
+                                <Loader2 size={13} className="animate-spin" />
+                              ) : (
+                                <Activity size={13} />
+                              )}
+                              Probar conexión
+                            </button>
+                            {isOctuvia && (
+                              <button
+                                type="button"
+                                onClick={openOctuviaWebhooksModal}
+                                className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-violet-600 dark:text-violet-400 flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Webhook size={13} />
+                                Webhooks
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEditApi(conn)}
+                              className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Pencil size={13} />
+                              Editar
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleApi(conn)}
+                              title={conn.isActive ? 'Pausar conexión' : 'Activar conexión'}
+                              className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                                conn.isActive
+                                  ? 'text-emerald-600 hover:bg-emerald-500/10'
+                                  : 'text-[var(--loa-text-muted)] hover:bg-[var(--loa-surface-hover)]'
+                              }`}
+                            >
+                              <Power size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteApi(conn)}
+                              title="Eliminar conexión"
+                              className="p-2 rounded-xl text-[var(--loa-text-muted)] hover:text-rose-600 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
-                  })
-                )}
-              </div>
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -2379,39 +2724,277 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
 
       {/* MODAL: CONEXIÓN API */}
       {apiModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
           <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden animate-sleek-in">
             <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-[var(--loa-border)] flex items-center justify-between gap-2 shrink-0">
-              <h3 className="text-[15.5px] sm:text-[16px] font-semibold text-[var(--loa-text)] truncate">Nueva conexión API</h3>
-              <button onClick={() => setApiModal(false)} className="p-1 text-[var(--loa-text-muted)] cursor-pointer shrink-0">
+              <h3 className="text-[15.5px] sm:text-[16px] font-semibold text-[var(--loa-text)] truncate">
+                {editingApiId ? 'Editar conexión API' : 'Nueva conexión API'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setApiModal(false);
+                  setEditingApiId(null);
+                }}
+                className="p-1 text-[var(--loa-text-muted)] cursor-pointer shrink-0"
+              >
                 <X size={18} />
               </button>
             </div>
-            <form onSubmit={handleCreateApi} autoComplete="off" className="p-4 sm:p-6 space-y-3.5 overflow-y-auto min-h-0">
-              <input required value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Nombre (ej. WhatsApp Principal)" className={inputCls} />
-              <CustomSelect
-                value={cProvider}
-                onChange={(val) => {
-                  setCProvider(val);
-                  if (val === 'Facturalo.pe' && !cUrl) {
-                    setCUrl('https://api.facturalo.pe/api/v3');
-                  }
-                }}
-                options={[
-                  { value: 'Facturalo.pe', label: 'Facturalo.pe (RENIEC / SUNAT)' },
-                  { value: 'WhatsApp API', label: 'WhatsApp API' },
-                  { value: 'Stripe', label: 'Stripe' },
-                  { value: 'SMTP', label: 'SMTP / Correo' },
-                  { value: 'Webhook', label: 'Webhook externo' },
-                  { value: 'Otro', label: 'Otro' },
-                ]}
-              />
-              <input value={cUrl} onChange={(e) => setCUrl(e.target.value)} placeholder="https://api.facturalo.pe/api/v3" className={inputCls} />
-              <input type="password" value={cKey} onChange={(e) => setCKey(e.target.value)} autoComplete="new-password" data-lpignore="true" placeholder="API Key / Token" className={inputCls} />
-              <button type="submit" className={`w-full ${primaryBtn.className}`} style={primaryBtn.style}>
-                Guardar conexión
-              </button>
+            <form onSubmit={handleSaveApi} autoComplete="off" className="p-4 sm:p-6 space-y-3.5 overflow-y-auto min-h-0">
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium text-[var(--loa-text-secondary)]">Nombre</label>
+                <input
+                  required
+                  value={cName}
+                  onChange={(e) => setCName(e.target.value)}
+                  placeholder="Ej. Octuvia Principal"
+                  className={inputCls}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium text-[var(--loa-text-secondary)]">Proveedor</label>
+                <CustomSelect
+                  value={cProvider}
+                  onChange={(val) => {
+                    setCProvider(val);
+                    if (val === 'Octuvia' && (!cUrl || cUrl.includes('facturalo.pe'))) {
+                      setCUrl('https://api.octuvia.com/v1');
+                    } else if (val === 'Facturalo.pe' && (!cUrl || cUrl.includes('octuvia.com'))) {
+                      setCUrl('https://api.facturalo.pe/api/v3');
+                    }
+                  }}
+                  options={[
+                    { value: 'Octuvia', label: 'Octuvia (WhatsApp / IG / Messenger / TikTok)' },
+                    { value: 'Facturalo.pe', label: 'Facturalo.pe (RENIEC / SUNAT)' },
+                    { value: 'WhatsApp API', label: 'WhatsApp API' },
+                    { value: 'Stripe', label: 'Stripe' },
+                    { value: 'SMTP', label: 'SMTP / Correo' },
+                    { value: 'Webhook', label: 'Webhook externo' },
+                    { value: 'Otro', label: 'Otro' },
+                  ]}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium text-[var(--loa-text-secondary)]">URL Base</label>
+                <input
+                  value={cUrl}
+                  onChange={(e) => setCUrl(e.target.value)}
+                  placeholder={cProvider === 'Octuvia' ? 'https://api.octuvia.com/v1' : 'https://api.facturalo.pe/api/v3'}
+                  className={inputCls}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium text-[var(--loa-text-secondary)]">
+                  API Key / Token {editingApiId ? '(dejar vacío para conservar actual)' : ''}
+                </label>
+                <input
+                  type="password"
+                  value={cKey}
+                  onChange={(e) => setCKey(e.target.value)}
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
+                  placeholder={cProvider === 'Octuvia' ? 'octuvia_live_...' : 'API Key / Token'}
+                  className={inputCls}
+                />
+              </div>
+              {cProvider === 'Octuvia' && (
+                <div className="p-3 rounded-xl bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-medium text-[var(--loa-text-secondary)]">Webhook URL (pegar en Octuvia)</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyWebhook(getOctuviaWebhookUrl(), 'modal-wh')}
+                      className="text-[11.5px] font-medium text-[var(--loa-accent)] hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedWebhookId === 'modal-wh' ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedWebhookId === 'modal-wh' ? 'Copiada' : 'Copiar'}
+                    </button>
+                  </div>
+                  <p className="text-[11.5px] font-mono text-[var(--loa-text)] break-all">
+                    {getOctuviaWebhookUrl() || 'Se generará según el slug del tenant'}
+                  </p>
+                </div>
+              )}
+              {draftTestStatus && (
+                <div
+                  className={`px-3 py-2 rounded-xl text-[12px] flex items-center gap-1.5 ${
+                    draftTestStatus.ok
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {draftTestStatus.ok ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                  <span>{draftTestStatus.text}</span>
+                </div>
+              )}
+              <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={handleTestDraftApi}
+                  disabled={testingDraftApi}
+                  className="w-full sm:w-auto justify-center px-3.5 py-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {testingDraftApi ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
+                  Probar conexión
+                </button>
+                <div className="flex flex-col-reverse sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApiModal(false);
+                      setEditingApiId(null);
+                    }}
+                    className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl border border-[var(--loa-border)] text-[13px] font-medium text-[var(--loa-text-secondary)] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingApi}
+                    className={`w-full sm:w-auto justify-center ${primaryBtn.className}`}
+                    style={primaryBtn.style}
+                  >
+                    {savingApi ? 'Guardando...' : editingApiId ? 'Guardar cambios' : 'Guardar conexión'}
+                  </button>
+                </div>
+              </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: WEBHOOKS DE OCTUVIA */}
+      {octuviaWhModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden animate-sleek-in">
+            <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-[var(--loa-border)] flex items-center justify-between gap-2 shrink-0">
+              <h3 className="text-[15.5px] sm:text-[16px] font-semibold text-[var(--loa-text)] truncate flex items-center gap-2">
+                <Webhook size={16} className="text-violet-500" />
+                Webhooks de Octuvia
+              </h3>
+              <button
+                type="button"
+                onClick={() => setOctuviaWhModal(false)}
+                className="p-1 text-[var(--loa-text-muted)] cursor-pointer shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 space-y-4 overflow-y-auto min-h-0">
+              <div className="p-3 rounded-xl bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-medium text-[var(--loa-text-secondary)]">URL receptora de este tenant</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyWebhook(getOctuviaWebhookUrl(), 'wh-modal-url')}
+                    className="text-[11.5px] font-medium text-[var(--loa-accent)] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedWebhookId === 'wh-modal-url' ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedWebhookId === 'wh-modal-url' ? 'Copiada' : 'Copiar URL'}
+                  </button>
+                </div>
+                <p className="text-[12px] font-mono text-[var(--loa-text)] break-all">{getOctuviaWebhookUrl()}</p>
+              </div>
+
+              {createdWhSecret && (
+                <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-500/30 space-y-1">
+                  <p className="text-[11.5px] font-semibold text-amber-700 dark:text-amber-300">
+                    Webhook Secret generado (guárdalo ahora):
+                  </p>
+                  <p className="text-[12px] font-mono break-all text-[var(--loa-text)]">{createdWhSecret}</p>
+                </div>
+              )}
+
+              <form onSubmit={handleRegisterOctuviaWebhook} className="space-y-2.5 pt-2 border-t border-[var(--loa-border)]">
+                <p className="text-[12.5px] font-semibold text-[var(--loa-text)]">Registrar endpoint en Octuvia</p>
+                <input
+                  value={newWhDesc}
+                  onChange={(e) => setNewWhDesc(e.target.value)}
+                  placeholder="Descripción (ej. SISTEMA LOA)"
+                  className={inputCls}
+                />
+                <input
+                  value={newWhEvents}
+                  onChange={(e) => setNewWhEvents(e.target.value)}
+                  placeholder="message.*,account.*,whatsapp.*"
+                  className={inputCls}
+                />
+                <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>
+                  <Plus size={14} />
+                  Crear webhook en Octuvia
+                </button>
+              </form>
+
+              <div className="space-y-2 pt-2 border-t border-[var(--loa-border)]">
+                <p className="text-[12.5px] font-semibold text-[var(--loa-text)]">Endpoints registrados</p>
+                {loadingOctuviaWh ? (
+                  <div className="py-6 flex justify-center">
+                    <Loader2 size={18} className="animate-spin text-[var(--loa-text-muted)]" />
+                  </div>
+                ) : octuviaWhList.length === 0 ? (
+                  <p className="text-[12.5px] text-[var(--loa-text-muted)] py-3 text-center">
+                    No hay webhooks registrados aún.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {octuviaWhList.map((ep: any) => (
+                      <div key={ep.id} className="p-3 rounded-xl border border-[var(--loa-border)] space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-[var(--loa-text)] truncate">{ep.description || ep.url}</p>
+                            <p className="text-[11px] font-mono text-[var(--loa-text-muted)] truncate">{ep.url}</p>
+                          </div>
+                          <span className={getBadgeClasses(ep.status === 'enabled' ? 'mint' : 'neutral')}>
+                            {ep.status || 'enabled'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiRequest(`/octuvia/webhook-endpoints/${encodeURIComponent(ep.id)}/test`, { method: 'POST' }).catch(() => {});
+                              showToast('Webhook de prueba enviado', 'success');
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-[var(--loa-border)] text-[11.5px] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Play size={11} />
+                            Probar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiRequest<any>(`/octuvia/webhook-endpoints/${encodeURIComponent(ep.id)}/rotate-secret`, { method: 'POST' }).catch(() => null);
+                              const sec = r?.secret || r?.signing_secret || r?.data?.secret || '';
+                              if (sec) setCreatedWhSecret(sec);
+                              showToast('Secreto rotado', 'info');
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-[var(--loa-border)] text-[11.5px] flex items-center gap-1 cursor-pointer"
+                          >
+                            <RotateCw size={11} />
+                            Rotar secreto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiRequest(`/octuvia/webhook-endpoints/${encodeURIComponent(ep.id)}`, { method: 'DELETE' }).catch(() => {});
+                              showToast('Webhook eliminado', 'success');
+                              await openOctuviaWebhooksModal();
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11.5px] text-rose-600 hover:bg-rose-500/10 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 size={11} />
+                            Eliminar
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

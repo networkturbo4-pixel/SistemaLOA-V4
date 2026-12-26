@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LayoutDashboard, Users, Package, Boxes, FileCheck2, Settings, Plus } from 'lucide-react';
+import { LayoutDashboard, Users, Package, Boxes, FileCheck2, MessageSquare, Settings, Plus } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { useDesign } from './context/DesignContext';
 import { apiRequest } from './lib/api';
@@ -12,6 +12,7 @@ import { ClientsPage } from './pages/ClientsPage';
 import { ServicesPage } from './pages/ServicesPage';
 import { InstallationsPage } from './pages/InstallationsPage';
 import { InventoryPage } from './pages/InventoryPage';
+import { MessagesPage } from './pages/MessagesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PublicDocumentPage } from './pages/PublicDocumentPage';
 import { ClientPortalPage, type ClientPortalSession } from './pages/ClientPortalPage';
@@ -196,6 +197,12 @@ export function App() {
                 {page === 'services' && <ServicesPage key={user.tenantId} />}
                 {page === 'installations' && <InstallationsPage key={user.tenantId} />}
                 {page === 'inventory' && <InventoryPage key={user.tenantId} />}
+                {page === 'messages' && (
+                  <MessagesPage
+                    key={user.tenantId}
+                    onGoToSettings={() => setPage('settings')}
+                  />
+                )}
                 {page === 'settings' && (
                   <SettingsPage key={user.tenantId} settings={settings} onSave={handleSaveSettings} />
                 )}
@@ -210,6 +217,7 @@ export function App() {
             {(
               [
                 { key: 'dashboard', label: 'Inicio', icon: LayoutDashboard },
+                { key: 'messages', label: 'Mensajes', icon: MessageSquare },
                 { key: 'clients', label: 'Clientes', icon: Users },
                 { key: 'services', label: 'Servicios', icon: Package },
                 { key: 'installations', label: 'Actas', icon: FileCheck2 },

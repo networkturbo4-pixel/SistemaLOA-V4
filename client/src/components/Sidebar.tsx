@@ -6,6 +6,7 @@ import {
   Package,
   Boxes,
   FileCheck2,
+  MessageSquare,
   Settings,
   ChevronsUpDown,
   Moon,
@@ -414,6 +415,7 @@ export function Sidebar({
         {(
           [
             { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, show: true },
+            { key: 'messages', label: 'Mensajes', icon: MessageSquare, show: hasPermission('mensajes.ver') || hasPermission('mensajes.enviar') || hasPermission('mensajes.gestionar') || hasPermission('api.gestionar') },
             { key: 'clients', label: 'Clientes', icon: Users, show: hasPermission('clientes.ver') || hasPermission('clientes.crear') },
             { key: 'services', label: 'Servicios', icon: Package, show: hasPermission('servicios.ver') || hasPermission('servicios.crear') },
             { key: 'installations', label: 'Actas', icon: FileCheck2, show: hasPermission('actas.ver') || hasPermission('actas.crear') },

@@ -1,0 +1,1832 @@
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
+import { motion } from 'framer-motion';
+import {
+  MessageSquare,
+  Send,
+  RefreshCw,
+  Plus,
+  Trash2,
+  CheckCheck,
+  X,
+  Loader2,
+  Link2,
+  KeyRound,
+  FileText,
+  Workflow,
+  MessageCircle,
+  AtSign,
+  Users,
+  TrendingUp,
+  Share2,
+  CalendarClock,
+  Webhook,
+  Activity,
+  Search,
+  Settings2,
+  EyeOff,
+  Eye,
+  Heart,
+  Pin,
+  RotateCw,
+  Play,
+  Plug,
+  Sparkles,
+  Copy,
+  Check,
+  Lock,
+  Unlock,
+  Paperclip,
+  ArrowLeft,
+} from 'lucide-react';
+import { useDesign } from '../context/DesignContext';
+import { useAuth } from '../context/AuthContext';
+import { CustomSelect } from '../components/CustomSelect';
+import {
+  octuviaApi,
+  extractList,
+  type OctuviaAccount,
+  type OctuviaConversation,
+  type OctuviaMessage,
+  type OctuviaStatus,
+} from '../components/octuvia/OctuviaApi';
+
+type MsgTab = 'inbox' | 'accounts' | 'templates' | 'social' | 'leads' | 'posts' | 'webhooks';
+
+interface MessagesPageProps {
+  onGoToSettings?: () => void;
+}
+
+function getMessageText(m: OctuviaMessage): string {
+  if (typeof m.text === 'string') return m.text;
+  if (m.text && typeof m.text === 'object' && m.text.body) return m.text.body;
+  if (typeof m.body === 'string') return m.body;
+  if (typeof m.content === 'string') return m.content;
+  if (m.type === 'template') return `[Plantilla] ${m.template?.name || ''}`.trim();
+  if (m.type && m.type !== 'text') return `[${m.type}]`;
+  return '';
+}
+
+function formatShortTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('es-PE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function platformLabel(p?: string): string {
+  const s = (p || '').toLowerCase();
+  if (s.includes('whatsapp')) return 'WhatsApp';
+  if (s.includes('instagram')) return 'Instagram';
+  if (s.includes('facebook') || s.includes('messenger')) return 'Messenger';
+  if (s.includes('tiktok')) return 'TikTok';
+  return p || 'Canal';
+}
+
+export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
+  const { design, showToast, confirmAction, getButtonClasses, getBadgeClasses, getCardGridClass } = useDesign();
+  const { hasPermission } = useAuth();
+  const canSend = hasPermission('mensajes.enviar') || hasPermission('mensajes.gestionar') || hasPermission('api.gestionar');
+  const canManage = hasPermission('mensajes.gestionar') || hasPermission('api.gestionar');
+
+  const [tab, setTab] = useState<MsgTab>('inbox');
+  const [status, setStatus] = useState<OctuviaStatus | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(true);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  // Shared Accounts
+  const [accounts, setAccounts] = useState<OctuviaAccount[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+
+  // Tab 1: Inbox
+  const [conversations, setConversations] = useState<OctuviaConversation[]>([]);
+  const [loadingConvs, setLoadingConvs] = useState(false);
+  const [convStatusFilter, setConvStatusFilter] = useState('');
+  const [convSearch, setConvSearch] = useState('');
+  const [activeConv, setActiveConv] = useState<OctuviaConversation | null>(null);
+  const [threadMessages, setThreadMessages] = useState<OctuviaMessage[]>([]);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [directModal, setDirectModal] = useState(false);
+  const [dmTo, setDmTo] = useState('');
+  const [dmType, setDmType] = useState('text');
+  const [dmText, setDmText] = useState('');
+  const [dmTemplateName, setDmTemplateName] = useState('');
+  const [dmTemplateLang, setDmTemplateLang] = useState('es');
+  const [dmMediaUrl, setDmMediaUrl] = useState('');
+  const [sendingDm, setSendingDm] = useState(false);
+  const [attributions, setAttributions] = useState<any[] | null>(null);
+
+  // Tab 2: Accounts / Platforms / Connect Links / WA Settings
+  const [platforms, setPlatforms] = useState<any[]>([]);
+  const [connectModal, setConnectModal] = useState(false);
+  const [clPlatform, setClPlatform] = useState('whatsapp');
+  const [clOnboarding, setClOnboarding] = useState('cloud_api');
+  const [clResultUrl, setClResultUrl] = useState('');
+  const [credModal, setCredModal] = useState(false);
+  const [waWabaId, setWaWabaId] = useState('');
+  const [waPhoneId, setWaPhoneId] = useState('');
+  const [waToken, setWaToken] = useState('');
+  const [waSecret, setWaSecret] = useState('');
+  const [waPin, setWaPin] = useState('');
+  const [waProfileModal, setWaProfileModal] = useState<OctuviaAccount | null>(null);
+  const [waAbout, setWaAbout] = useState('');
+  const [waDesc, setWaDesc] = useState('');
+  const [waEmail, setWaEmail] = useState('');
+  const [waTimezone, setWaTimezone] = useState('America/Lima');
+
+  // Tab 3: Templates & Flows
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [flows, setFlows] = useState<any[]>([]);
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [tplModal, setTplModal] = useState(false);
+  const [tplName, setTplName] = useState('');
+  const [tplLang, setTplLang] = useState('es');
+  const [tplCategory, setTplCategory] = useState('UTILITY');
+  const [tplBody, setTplBody] = useState('');
+
+  // Tab 4: Comments & Mentions
+  const [socialSub, setSocialSub] = useState<'comments' | 'mentions'>('comments');
+  const [comments, setComments] = useState<any[]>([]);
+  const [mentions, setMentions] = useState<any[]>([]);
+  const [loadingSocial, setLoadingSocial] = useState(false);
+  const [replySocialModal, setReplySocialModal] = useState<{ kind: 'comment' | 'private' | 'mention'; id: string; label: string } | null>(null);
+  const [replySocialText, setReplySocialText] = useState('');
+
+  // Tab 5: Leads & Conversions
+  const [leadsSub, setLeadsSub] = useState<'leads' | 'forms' | 'conversions'>('leads');
+  const [leads, setLeads] = useState<any[]>([]);
+  const [leadForms, setLeadForms] = useState<any[]>([]);
+  const [conversions, setConversions] = useState<any[]>([]);
+  const [loadingLeads, setLoadingLeads] = useState(false);
+  const [convModal, setConvModal] = useState(false);
+  const [cvConvId, setCvConvId] = useState('');
+  const [cvPhone, setCvPhone] = useState('');
+  const [cvEvent, setCvEvent] = useState('Purchase');
+  const [cvValue, setCvValue] = useState('');
+  const [cvCurrency, setCvCurrency] = useState('PEN');
+
+  // Tab 6: Posts & Queues
+  const [postsSub, setPostsSub] = useState<'posts' | 'queues'>('posts');
+  const [posts, setPosts] = useState<any[]>([]);
+  const [queues, setQueues] = useState<any[]>([]);
+  const [loadingPosts, setLoadingPosts] = useState(false);
+  const [postModal, setPostModal] = useState(false);
+  const [postContent, setPostContent] = useState('');
+  const [postPublishMode, setPostPublishMode] = useState('draft');
+  const [postMediaUrl, setPostMediaUrl] = useState('');
+  const [queueModal, setQueueModal] = useState(false);
+  const [queueName, setQueueName] = useState('');
+  const [queueTz, setQueueTz] = useState('America/Lima');
+
+  // Tab 7: Webhooks & Diagnostics
+  const [whSub, setWhSub] = useState<'endpoints' | 'events' | 'diagnostics'>('endpoints');
+  const [whEndpoints, setWhEndpoints] = useState<any[]>([]);
+  const [whEvents, setWhEvents] = useState<any[]>([]);
+  const [diagRequests, setDiagRequests] = useState<any[]>([]);
+  const [loadingWh, setLoadingWh] = useState(false);
+  const [whModal, setWhModal] = useState(false);
+  const [whUrl, setWhUrl] = useState('');
+  const [whDesc, setWhDesc] = useState('');
+  const [whEventsInput, setWhEventsInput] = useState('message.*,account.*,whatsapp.*');
+  const [traceMsgId, setTraceMsgId] = useState('');
+  const [traceResult, setTraceResult] = useState<any>(null);
+
+  const primaryBtn = getButtonClasses();
+  const inputCls =
+    'w-full px-3.5 py-2.5 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none text-[13.5px] text-[var(--loa-text)] transition-colors';
+
+  const loadStatus = useCallback(async () => {
+    setLoadingStatus(true);
+    try {
+      const s = await octuviaApi.status();
+      setStatus(s);
+    } catch {
+      setStatus({ configured: false, baseUrl: 'https://api.octuvia.com/v1', webhookUrl: '' });
+    } finally {
+      setLoadingStatus(false);
+    }
+  }, []);
+
+  const loadAccounts = useCallback(async () => {
+    setLoadingAccounts(true);
+    try {
+      const [accRes, platRes] = await Promise.all([
+        octuviaApi.listAccounts({ limit: 50 }).catch(() => null),
+        octuviaApi.listPlatforms().catch(() => null),
+      ]);
+      const list = extractList<OctuviaAccount>(accRes);
+      setAccounts(list);
+      if (list.length > 0 && !selectedAccountId) {
+        setSelectedAccountId(list[0].id);
+      }
+      setPlatforms(extractList(platRes));
+    } finally {
+      setLoadingAccounts(false);
+    }
+  }, [selectedAccountId]);
+
+  const loadConversations = useCallback(async () => {
+    setLoadingConvs(true);
+    try {
+      const res = await octuviaApi.listConversations({
+        account_id: selectedAccountId || undefined,
+        status: convStatusFilter || undefined,
+        limit: 50,
+      });
+      setConversations(extractList<OctuviaConversation>(res));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al cargar conversaciones', 'error');
+    } finally {
+      setLoadingConvs(false);
+    }
+  }, [selectedAccountId, convStatusFilter, showToast]);
+
+  const loadThread = useCallback(async (conv: OctuviaConversation) => {
+    setActiveConv(conv);
+    setAttributions(null);
+    setLoadingThread(true);
+    try {
+      const res = await octuviaApi.listConversationMessages(conv.id, { limit: 60 });
+      setThreadMessages(extractList<OctuviaMessage>(res));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al cargar mensajes', 'error');
+    } finally {
+      setLoadingThread(false);
+    }
+  }, [showToast]);
+
+  const loadTemplatesAndFlows = useCallback(async (accId: string) => {
+    if (!accId) return;
+    setLoadingTemplates(true);
+    try {
+      const [tRes, fRes] = await Promise.all([
+        octuviaApi.listTemplates(accId).catch(() => null),
+        octuviaApi.listFlows(accId).catch(() => null),
+      ]);
+      setTemplates(extractList(tRes));
+      setFlows(extractList(fRes));
+    } finally {
+      setLoadingTemplates(false);
+    }
+  }, []);
+
+  const loadSocial = useCallback(async () => {
+    setLoadingSocial(true);
+    try {
+      if (socialSub === 'comments') {
+        const res = await octuviaApi.listComments({ limit: 50 });
+        setComments(extractList(res));
+      } else {
+        const res = await octuviaApi.listMentions({ limit: 50 });
+        setMentions(extractList(res));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al cargar social', 'error');
+    } finally {
+      setLoadingSocial(false);
+    }
+  }, [socialSub, showToast]);
+
+  const loadLeadsAndConversions = useCallback(async () => {
+    setLoadingLeads(true);
+    try {
+      if (leadsSub === 'leads') {
+        const res = await octuviaApi.listLeads({ limit: 50 });
+        setLeads(extractList(res));
+      } else if (leadsSub === 'forms') {
+        const res = await octuviaApi.listLeadForms({ limit: 50 });
+        setLeadForms(extractList(res));
+      } else {
+        const res = await octuviaApi.listConversions({ limit: 50 });
+        setConversions(extractList(res));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al cargar leads/conversiones', 'error');
+    } finally {
+      setLoadingLeads(false);
+    }
+  }, [leadsSub, showToast]);
+
+  const loadPostsAndQueues = useCallback(async () => {
+    setLoadingPosts(true);
+    try {
+      if (postsSub === 'posts') {
+        const res = await octuviaApi.listPosts({ limit: 50 });
+        setPosts(extractList(res));
+      } else {
+        const res = await octuviaApi.listQueues();
+        setQueues(extractList(res));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al cargar publicaciones/colas', 'error');
+    } finally {
+      setLoadingPosts(false);
+    }
+  }, [postsSub, showToast]);
+
+  const loadWebhooksAndDiag = useCallback(async () => {
+    setLoadingWh(true);
+    try {
+      if (whSub === 'endpoints') {
+        const res = await octuviaApi.listWebhookEndpoints();
+        setWhEndpoints(extractList(res));
+      } else if (whSub === 'events') {
+        const res = await octuviaApi.listEvents({ limit: 50 });
+        setWhEvents(extractList(res));
+      } else {
+        const res = await octuviaApi.listDiagnosticRequests({ limit: 50 });
+        setDiagRequests(extractList(res));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al cargar webhooks/diagnóstico', 'error');
+    } finally {
+      setLoadingWh(false);
+    }
+  }, [whSub, showToast]);
+
+  useEffect(() => {
+    loadStatus();
+  }, [loadStatus]);
+
+  useEffect(() => {
+    if (!status?.configured) return;
+    loadAccounts();
+  }, [status?.configured, loadAccounts]);
+
+  useEffect(() => {
+    if (!status?.configured) return;
+    if (tab === 'inbox') loadConversations();
+    if (tab === 'templates' && selectedAccountId) loadTemplatesAndFlows(selectedAccountId);
+    if (tab === 'social') loadSocial();
+    if (tab === 'leads') loadLeadsAndConversions();
+    if (tab === 'posts') loadPostsAndQueues();
+    if (tab === 'webhooks') loadWebhooksAndDiag();
+  }, [status?.configured, tab, selectedAccountId, loadConversations, loadTemplatesAndFlows, loadSocial, loadLeadsAndConversions, loadPostsAndQueues, loadWebhooksAndDiag]);
+
+  const handleSendReply = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeConv || !replyText.trim()) return;
+    setSendingReply(true);
+    try {
+      const accountId = activeConv.account_id || selectedAccountId;
+      const to = activeConv.contact_phone || activeConv.contact_id || '';
+      await octuviaApi.sendMessage({
+        account_id: accountId,
+        to,
+        type: 'text',
+        text: { body: replyText.trim() },
+      });
+      setReplyText('');
+      showToast('Mensaje enviado', 'success');
+      await loadThread(activeConv);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo enviar el mensaje', 'error');
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleSendDirectMessage = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedAccountId || !dmTo.trim()) return;
+    setSendingDm(true);
+    try {
+      const payload: Record<string, any> = {
+        account_id: selectedAccountId,
+        to: dmTo.trim(),
+        type: dmType,
+      };
+      if (dmType === 'text') {
+        payload.text = { body: dmText.trim() };
+      } else if (dmType === 'template') {
+        payload.template = { name: dmTemplateName.trim(), language: { code: dmTemplateLang } };
+      } else if (['image', 'video', 'audio', 'document'].includes(dmType)) {
+        payload[dmType] = { link: dmMediaUrl.trim() };
+      }
+      await octuviaApi.sendMessage(payload);
+      setDirectModal(false);
+      setDmTo('');
+      setDmText('');
+      setDmMediaUrl('');
+      showToast('Mensaje enviado correctamente', 'success');
+      await loadConversations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al enviar mensaje', 'error');
+    } finally {
+      setSendingDm(false);
+    }
+  };
+
+  const handleCreateConnectLink = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await octuviaApi.createConnectLink({
+        platform: clPlatform,
+        onboarding: clPlatform === 'whatsapp' ? clOnboarding : undefined,
+      });
+      const url = res?.url || res?.connect_url || res?.data?.url || '';
+      setClResultUrl(url);
+      showToast('Connect Link generado', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al generar Connect Link', 'error');
+    }
+  };
+
+  const handleConnectCredentials = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await octuviaApi.connectWhatsappCredentials({
+        waba_id: waWabaId.trim(),
+        phone_number_id: waPhoneId.trim(),
+        access_token: waToken.trim(),
+        app_secret: waSecret.trim() || undefined,
+        pin: waPin.trim() || undefined,
+      });
+      setCredModal(false);
+      setWaWabaId('');
+      setWaPhoneId('');
+      setWaToken('');
+      setWaSecret('');
+      setWaPin('');
+      showToast('Cuenta WhatsApp conectada', 'success');
+      await loadAccounts();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al conectar credenciales', 'error');
+    }
+  };
+
+  const handleSaveWaProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!waProfileModal) return;
+    try {
+      await octuviaApi.updateWhatsappProfile(waProfileModal.id, {
+        about: waAbout.trim() || undefined,
+        description: waDesc.trim() || undefined,
+        email: waEmail.trim() || undefined,
+      });
+      if (waTimezone) {
+        await octuviaApi.updateWhatsappTimezone(waProfileModal.id, waTimezone);
+      }
+      setWaProfileModal(null);
+      showToast('Perfil de WhatsApp actualizado', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al actualizar perfil', 'error');
+    }
+  };
+
+  const handleCreateTemplate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedAccountId) return;
+    try {
+      await octuviaApi.createTemplate(selectedAccountId, {
+        name: tplName.trim().toLowerCase().replace(/\s+/g, '_'),
+        language: tplLang,
+        category: tplCategory,
+        components: [{ type: 'BODY', text: tplBody.trim() }],
+      });
+      setTplModal(false);
+      setTplName('');
+      setTplBody('');
+      showToast('Plantilla enviada a revisión', 'success');
+      await loadTemplatesAndFlows(selectedAccountId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al crear plantilla', 'error');
+    }
+  };
+
+  const handleDeleteTemplate = (tplId: string, name: string) => {
+    confirmAction({
+      title: '¿Eliminar plantilla?',
+      description: `Se eliminará la plantilla "${name}".`,
+      confirmText: 'Eliminar',
+      destructive: true,
+      onConfirm: async () => {
+        await octuviaApi.deleteTemplate(selectedAccountId, tplId);
+        showToast('Plantilla eliminada', 'success');
+        await loadTemplatesAndFlows(selectedAccountId);
+      },
+    });
+  };
+
+  const handleSocialReply = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!replySocialModal || !replySocialText.trim()) return;
+    try {
+      if (replySocialModal.kind === 'comment') {
+        await octuviaApi.replyComment(replySocialModal.id, replySocialText.trim());
+      } else if (replySocialModal.kind === 'private') {
+        await octuviaApi.privateReplyComment(replySocialModal.id, replySocialText.trim());
+      } else {
+        await octuviaApi.replyMention(replySocialModal.id, replySocialText.trim());
+      }
+      setReplySocialModal(null);
+      setReplySocialText('');
+      showToast('Respuesta enviada', 'success');
+      await loadSocial();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al responder', 'error');
+    }
+  };
+
+  const handleCreateConversion = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await octuviaApi.createConversion({
+        conversation_id: cvConvId.trim() || undefined,
+        account_id: !cvConvId.trim() ? selectedAccountId : undefined,
+        contact_phone: cvPhone.trim() || undefined,
+        event_name: cvEvent,
+        value: cvValue ? Number(cvValue) : undefined,
+        currency: cvCurrency,
+      });
+      setConvModal(false);
+      setCvConvId('');
+      setCvPhone('');
+      setCvValue('');
+      showToast('Conversión enviada a Meta', 'success');
+      await loadLeadsAndConversions();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al enviar conversión', 'error');
+    }
+  };
+
+  const handleCreatePost = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedAccountId) return;
+    try {
+      const payload: Record<string, any> = {
+        account_ids: [selectedAccountId],
+        publish: postPublishMode,
+        content: postContent.trim(),
+      };
+      if (postMediaUrl.trim()) {
+        payload.media = [{ url: postMediaUrl.trim() }];
+      }
+      await octuviaApi.createPost(payload);
+      setPostModal(false);
+      setPostContent('');
+      setPostMediaUrl('');
+      showToast('Publicación creada', 'success');
+      await loadPostsAndQueues();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al crear publicación', 'error');
+    }
+  };
+
+  const handleCreateQueue = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await octuviaApi.createQueue({
+        name: queueName.trim(),
+        timezone: queueTz,
+        slots: [{ day: 'mon', time: '09:00' }, { day: 'wed', time: '15:00' }],
+      });
+      setQueueModal(false);
+      setQueueName('');
+      showToast('Cola creada', 'success');
+      await loadPostsAndQueues();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al crear cola', 'error');
+    }
+  };
+
+  const handleCreateWebhook = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await octuviaApi.createWebhookEndpoint({
+        url: whUrl.trim(),
+        description: whDesc.trim(),
+        events: whEventsInput
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      setWhModal(false);
+      setWhUrl('');
+      setWhDesc('');
+      showToast('Endpoint webhook creado', 'success');
+      await loadWebhooksAndDiag();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al crear webhook', 'error');
+    }
+  };
+
+  const handleTraceMessage = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!traceMsgId.trim()) return;
+    try {
+      const res = await octuviaApi.getMessageTrace(traceMsgId.trim());
+      setTraceResult(res);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se encontró la traza', 'error');
+    }
+  };
+
+  const copyWebhookUrl = async () => {
+    const full = `${window.location.origin}${status?.webhookUrl || ''}`;
+    await navigator.clipboard.writeText(full).catch(() => {});
+    setCopiedWebhook(true);
+    showToast('URL de webhook copiada', 'success');
+    setTimeout(() => setCopiedWebhook(false), 1800);
+  };
+
+  // Estilos dinámicos de burbujas según design.chatStyle
+  const getBubbleClasses = (isOutbound: boolean) => {
+    switch (design.chatStyle) {
+      case 'ios':
+        return isOutbound
+          ? 'bg-[#007AFF] text-white rounded-[18px] rounded-br-[4px]'
+          : 'bg-[var(--loa-surface-muted)] text-[var(--loa-text)] rounded-[18px] rounded-bl-[4px]';
+      case 'telegram':
+        return isOutbound
+          ? 'bg-[#2AABEE] text-white rounded-2xl rounded-br-sm'
+          : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)] rounded-2xl rounded-bl-sm';
+      case 'messenger':
+        return isOutbound
+          ? 'bg-gradient-to-br from-[#0084FF] to-[#A033FF] text-white rounded-full px-4'
+          : 'bg-[var(--loa-surface-muted)] text-[var(--loa-text)] rounded-full px-4';
+      case 'modern-saas':
+        return isOutbound
+          ? 'bg-[var(--loa-text)] text-[var(--loa-surface)] rounded-xl'
+          : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)] rounded-xl';
+      case 'workspace':
+        return isOutbound
+          ? 'bg-[var(--loa-accent-soft)] text-[var(--loa-text)] border border-[var(--loa-accent)]/25 rounded-xl'
+          : 'bg-[var(--loa-surface-muted)] text-[var(--loa-text)] rounded-xl';
+      case 'whatsapp':
+      default:
+        return isOutbound
+          ? 'bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF] rounded-xl rounded-tr-none shadow-sm'
+          : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)] rounded-xl rounded-tl-none shadow-sm';
+    }
+  };
+
+  if (loadingStatus) {
+    return (
+      <div className="loa-card py-20 flex items-center justify-center gap-2.5 text-[var(--loa-text-muted)]">
+        <Loader2 size={18} className="animate-spin" />
+        <span className="text-[13.5px]">Cargando módulo de mensajería...</span>
+      </div>
+    );
+  }
+
+  if (!status?.configured) {
+    return (
+      <div className="loa-card py-16 px-6 flex flex-col items-center text-center gap-4">
+        <div className="w-14 h-14 rounded-2xl bg-violet-500/12 text-violet-600 dark:text-violet-400 flex items-center justify-center">
+          <MessageSquare size={26} strokeWidth={1.75} />
+        </div>
+        <div className="space-y-1.5 max-w-md">
+          <h3 className="text-[16px] font-semibold text-[var(--loa-text)]">
+            Conecta Octuvia para activar Mensajes
+          </h3>
+          <p className="text-[13px] text-[var(--loa-text-muted)] leading-relaxed">
+            Este módulo integra la API completa de <strong>Octuvia</strong> (<code className="font-mono text-[12px]">https://api.octuvia.com/v1</code>): WhatsApp, Messenger, Instagram DM, TikTok, plantillas, comentarios, menciones, leads, conversiones, publicaciones, colas, webhooks y diagnóstico.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          {onGoToSettings && (
+            <button type="button" onClick={onGoToSettings} className={primaryBtn.className} style={primaryBtn.style}>
+              <Plug size={15} />
+              Ir a Conexiones API
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={loadStatus}
+            className="px-4 py-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw size={14} />
+            Reintentar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const tabs: { key: MsgTab; label: string; icon: typeof MessageSquare }[] = [
+    { key: 'inbox', label: 'Bandeja', icon: MessageSquare },
+    { key: 'accounts', label: 'Cuentas', icon: Link2 },
+    { key: 'templates', label: 'Plantillas', icon: FileText },
+    { key: 'social', label: 'Comentarios', icon: MessageCircle },
+    { key: 'leads', label: 'Leads & CAPI', icon: TrendingUp },
+    { key: 'posts', label: 'Publicaciones', icon: Share2 },
+    { key: 'webhooks', label: 'Webhooks', icon: Webhook },
+  ];
+
+  const filteredConvs = conversations.filter((c) => {
+    if (!convSearch.trim()) return true;
+    const q = convSearch.toLowerCase();
+    return (
+      (c.contact_name || '').toLowerCase().includes(q) ||
+      (c.contact_phone || '').toLowerCase().includes(q) ||
+      (c.last_message_preview || '').toLowerCase().includes(q) ||
+      c.id.toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="space-y-4">
+      {/* Barra de pestañas horizontal deslizable en móvil */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTab(t.key)}
+                className={`relative shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'text-[var(--loa-text)]'
+                    : 'text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="octuvia-tab-pill"
+                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    className="absolute inset-0 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-xs"
+                  />
+                )}
+                <Icon size={14} className="relative z-10" />
+                <span className="relative z-10 whitespace-nowrap">{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {accounts.length > 0 && (
+            <div className="w-full sm:w-[220px]">
+              <CustomSelect
+                value={selectedAccountId}
+                onChange={setSelectedAccountId}
+                options={[
+                  { value: '', label: 'Todas las cuentas' },
+                  ...accounts.map((a) => ({
+                    value: a.id,
+                    label: `${platformLabel(a.platform)} · ${a.display_name || a.name || a.phone_number || a.id.slice(0, 10)}`,
+                  })),
+                ]}
+              />
+            </div>
+          )}
+          <span className={getBadgeClasses('mint')}>
+            Octuvia
+          </span>
+        </div>
+      </div>
+
+      {/* =========================================
+          TAB 1: BANDEJA / CONVERSACIONES
+          ========================================= */}
+      {tab === 'inbox' && (
+        <div className="loa-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[620px]">
+          {/* Lista de conversaciones */}
+          <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--loa-border)] flex flex-col min-w-0 ${activeConv ? 'hidden lg:flex' : 'flex'}`}>
+            <div className="p-3 border-b border-[var(--loa-border)] space-y-2">
+              <div className="relative">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)]" />
+                <input
+                  value={convSearch}
+                  onChange={(e) => setConvSearch(e.target.value)}
+                  placeholder="Buscar contacto o mensaje..."
+                  className={`${inputCls} pl-9 py-2 text-[13px]`}
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <CustomSelect
+                    value={convStatusFilter}
+                    onChange={setConvStatusFilter}
+                    options={[
+                      { value: '', label: 'Todos los estados' },
+                      { value: 'open', label: 'Abiertas' },
+                      { value: 'closed', label: 'Cerradas' },
+                    ]}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={loadConversations}
+                  className="p-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] cursor-pointer shrink-0"
+                  title="Actualizar"
+                >
+                  <RefreshCw size={15} className={loadingConvs ? 'animate-spin' : ''} />
+                </button>
+                {canSend && (
+                  <button
+                    type="button"
+                    onClick={() => setDirectModal(true)}
+                    className={`shrink-0 ${primaryBtn.className} !px-3 !py-2 text-[12.5px]`}
+                    style={primaryBtn.style}
+                  >
+                    <Plus size={14} />
+                    Nuevo
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[var(--loa-border)] max-h-[540px]">
+              {loadingConvs && conversations.length === 0 ? (
+                <div className="py-12 flex items-center justify-center text-[var(--loa-text-muted)]">
+                  <Loader2 size={18} className="animate-spin" />
+                </div>
+              ) : filteredConvs.length === 0 ? (
+                <div className="py-12 px-4 text-center space-y-1.5">
+                  <MessageSquare size={22} className="mx-auto text-[var(--loa-text-muted)]" />
+                  <p className="text-[13px] font-medium text-[var(--loa-text)]">Sin conversaciones</p>
+                  <p className="text-[12px] text-[var(--loa-text-muted)]">
+                    Conecta un canal o envía un mensaje nuevo.
+                  </p>
+                </div>
+              ) : (
+                filteredConvs.map((c) => {
+                  const selected = activeConv?.id === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => loadThread(c)}
+                      className={`w-full p-3.5 text-left transition-colors cursor-pointer flex items-start justify-between gap-2.5 ${
+                        selected
+                          ? 'bg-[var(--loa-surface-muted)]'
+                          : 'hover:bg-[var(--loa-surface-hover)]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13.5px] font-semibold text-[var(--loa-text)] truncate">
+                            {c.contact_name || c.contact_phone || c.contact_username || c.id.slice(0, 12)}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] font-medium shrink-0">
+                            {platformLabel(c.platform)}
+                          </span>
+                        </div>
+                        <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
+                          {c.last_message_preview || 'Sin mensajes recientes'}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="text-[10.5px] text-[var(--loa-text-muted)]">
+                          {formatShortTime(c.last_message_at || c.updated_at)}
+                        </span>
+                        {c.status === 'closed' && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)]">
+                            Cerrada
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Hilo activo */}
+          <div className={`lg:col-span-8 flex flex-col min-w-0 ${activeConv ? 'flex' : 'hidden lg:flex'}`}>
+            {!activeConv ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2 text-[var(--loa-text-muted)]">
+                <MessageSquare size={28} strokeWidth={1.5} />
+                <p className="text-[14px] font-medium text-[var(--loa-text)]">Selecciona una conversación</p>
+                <p className="text-[12.5px] max-w-xs">
+                  Elige un hilo de la lista para leer mensajes, enviar respuestas, plantillas, multimedia o reacciones.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="p-3.5 border-b border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveConv(null)}
+                      className="lg:hidden p-1.5 rounded-lg hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] cursor-pointer"
+                    >
+                      <ArrowLeft size={16} />
+                    </button>
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-semibold text-[var(--loa-text)] truncate">
+                        {activeConv.contact_name || activeConv.contact_phone || activeConv.id}
+                      </p>
+                      <p className="text-[11.5px] text-[var(--loa-text-muted)] truncate">
+                        {platformLabel(activeConv.platform)} · {activeConv.contact_phone || activeConv.contact_id || activeConv.id}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await octuviaApi.markConversationRead(activeConv.id).catch(() => {});
+                        showToast('Marcada como leída', 'info');
+                      }}
+                      title="Marcar como leído"
+                      className="p-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] cursor-pointer"
+                    >
+                      <CheckCheck size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await octuviaApi.sendTypingIndicator(activeConv.id).catch(() => {});
+                        showToast('Indicador «escribiendo…» enviado', 'info');
+                      }}
+                      title="Mostrar escribiendo…"
+                      className="p-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] cursor-pointer"
+                    >
+                      <Sparkles size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await octuviaApi.getConversationAttributions(activeConv.id);
+                          setAttributions(extractList(res));
+                          showToast('Atribuciones cargadas', 'info');
+                        } catch {
+                          showToast('Sin atribuciones de anuncios', 'info');
+                        }
+                      }}
+                      title="Anuncios del contacto"
+                      className="p-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] cursor-pointer"
+                    >
+                      <TrendingUp size={14} />
+                    </button>
+                    {canSend && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next = activeConv.status === 'closed' ? 'open' : 'closed';
+                          await octuviaApi.patchConversation(activeConv.id, { status: next });
+                          setActiveConv({ ...activeConv, status: next });
+                          showToast(next === 'closed' ? 'Conversación cerrada' : 'Conversación reabierta', 'success');
+                          await loadConversations();
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] flex items-center gap-1 cursor-pointer"
+                      >
+                        {activeConv.status === 'closed' ? <Unlock size={13} /> : <Lock size={13} />}
+                        {activeConv.status === 'closed' ? 'Reabrir' : 'Cerrar'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {attributions && attributions.length > 0 && (
+                  <div className="px-4 py-2 bg-[var(--loa-accent-soft)]/50 border-b border-[var(--loa-border)] text-[12px] text-[var(--loa-text)] flex items-center justify-between gap-2">
+                    <span>Anuncio de origen: {JSON.stringify(attributions[0]).slice(0, 120)}</span>
+                    <button type="button" onClick={() => setAttributions(null)} className="cursor-pointer">
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[var(--loa-bg)]/40 max-h-[460px]">
+                  {loadingThread ? (
+                    <div className="py-12 flex items-center justify-center text-[var(--loa-text-muted)]">
+                      <Loader2 size={18} className="animate-spin" />
+                    </div>
+                  ) : threadMessages.length === 0 ? (
+                    <p className="text-center text-[12.5px] text-[var(--loa-text-muted)] py-10">
+                      No hay mensajes en este hilo todavía.
+                    </p>
+                  ) : (
+                    threadMessages.map((m) => {
+                      const isOut = m.direction === 'outbound' || m.direction === 'out' || m.from_me === true;
+                      return (
+                        <div key={m.id} className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`max-w-[78%] px-3.5 py-2 text-[13.5px] space-y-1 ${getBubbleClasses(isOut)}`}>
+                            <p className="whitespace-pre-wrap break-words leading-relaxed">{getMessageText(m)}</p>
+                            <div className="flex items-center justify-end gap-2 text-[10.5px] opacity-75">
+                              <span>{formatShortTime(m.created_at)}</span>
+                              {!isOut && canSend && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await octuviaApi.reactToMessage(m.id, '👍').catch(() => {});
+                                    showToast('Reacción 👍 enviada', 'success');
+                                  }}
+                                  className="hover:opacity-100 cursor-pointer"
+                                  title="Reaccionar 👍"
+                                >
+                                  👍
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {canSend && (
+                  <form onSubmit={handleSendReply} className="p-3 border-t border-[var(--loa-border)] flex items-center gap-2 bg-[var(--loa-surface)]">
+                    <input
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      placeholder="Escribe una respuesta..."
+                      className={`${inputCls} flex-1 py-2`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingReply || !replyText.trim()}
+                      className={`shrink-0 ${primaryBtn.className}`}
+                      style={primaryBtn.style}
+                    >
+                      {sendingReply ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                      Enviar
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          TAB 2: CUENTAS & CONEXIÓN
+          ========================================= */}
+      {tab === 'accounts' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {canManage && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClResultUrl('');
+                    setConnectModal(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Link2 size={14} />
+                  Crear Connect Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCredModal(true)}
+                  className={primaryBtn.className}
+                  style={primaryBtn.style}
+                >
+                  <KeyRound size={14} />
+                  Conectar WhatsApp Cloud API
+                </button>
+              </>
+            )}
+          </div>
+
+          {loadingAccounts ? (
+            <div className="loa-card py-12 flex justify-center">
+              <Loader2 size={18} className="animate-spin text-[var(--loa-text-muted)]" />
+            </div>
+          ) : accounts.length === 0 ? (
+            <div className="loa-card py-12 px-6 text-center space-y-2">
+              <p className="text-[14px] font-medium text-[var(--loa-text)]">No hay canales conectados en Octuvia</p>
+              <p className="text-[12.5px] text-[var(--loa-text-muted)]">
+                Genera un Connect Link para WhatsApp, Messenger, Instagram o TikTok, o conecta WhatsApp con credenciales.
+              </p>
+            </div>
+          ) : (
+            <div className={`grid gap-4 ${getCardGridClass()}`}>
+              {accounts.map((acc) => (
+                <div key={acc.id} className="loa-card p-5 space-y-3 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[14.5px] font-semibold text-[var(--loa-text)] truncate">
+                        {acc.display_name || acc.name || acc.phone_number || acc.id}
+                      </p>
+                      <p className="text-[12px] text-[var(--loa-text-muted)] truncate font-mono">{acc.id}</p>
+                    </div>
+                    <span className={getBadgeClasses(acc.status === 'connected' || acc.status === 'active' ? 'mint' : 'neutral')}>
+                      {acc.status || 'Activa'}
+                    </span>
+                  </div>
+                  <div className="text-[12.5px] text-[var(--loa-text-secondary)] space-y-1 pt-2 border-t border-[var(--loa-border)]">
+                    <p>Canal: <strong>{platformLabel(acc.platform)}</strong></p>
+                    {acc.phone_number && <p>Número: <span className="font-mono">{acc.phone_number}</span></p>}
+                    {acc.quality_rating && <p>Calidad: {acc.quality_rating}</p>}
+                  </div>
+                  {canManage && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--loa-border)]">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await octuviaApi.reconnectAccount(acc.id).catch(() => {});
+                          showToast('Reconexión solicitada', 'info');
+                        }}
+                        className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCw size={12} />
+                        Reconectar
+                      </button>
+                      {(acc.platform || '').toLowerCase().includes('whatsapp') && (
+                        <button
+                          type="button"
+                          onClick={() => setWaProfileModal(acc)}
+                          className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium flex items-center gap-1 cursor-pointer"
+                        >
+                          <Settings2 size={12} />
+                          Perfil WA
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {platforms.length > 0 && (
+            <div className="loa-card p-5 space-y-3">
+              <p className="text-[13px] font-semibold text-[var(--loa-text)]">Plataformas disponibles en Octuvia</p>
+              <div className="flex flex-wrap gap-2">
+                {platforms.map((p: any, idx: number) => (
+                  <span key={p.slug || p.id || idx} className="px-3 py-1.5 rounded-xl bg-[var(--loa-surface-muted)] text-[12.5px] font-medium text-[var(--loa-text)]">
+                    {p.name || p.slug}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =========================================
+          TAB 3: PLANTILLAS & FLOWS
+          ========================================= */}
+      {tab === 'templates' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => loadTemplatesAndFlows(selectedAccountId)}
+              className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw size={14} className={loadingTemplates ? 'animate-spin' : ''} />
+              Actualizar
+            </button>
+            {canManage && selectedAccountId && (
+              <button type="button" onClick={() => setTplModal(true)} className={primaryBtn.className} style={primaryBtn.style}>
+                <Plus size={14} />
+                Nueva plantilla
+              </button>
+            )}
+          </div>
+
+          {!selectedAccountId ? (
+            <div className="loa-card py-12 px-6 text-center text-[13px] text-[var(--loa-text-muted)]">
+              Selecciona una cuenta de WhatsApp arriba para ver sus plantillas y Flows.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className={`grid gap-4 ${getCardGridClass()}`}>
+                {templates.length === 0 ? (
+                  <div className="loa-card p-8 col-span-full text-center text-[13px] text-[var(--loa-text-muted)]">
+                    No hay plantillas en esta cuenta.
+                  </div>
+                ) : (
+                  templates.map((t: any) => (
+                    <div key={t.id || t.name} className="loa-card p-5 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-[14px] font-semibold text-[var(--loa-text)] font-mono break-all">{t.name}</p>
+                        <span className={getBadgeClasses(t.status === 'APPROVED' ? 'mint' : 'neutral')}>
+                          {t.status || 'PENDING'}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[var(--loa-text-muted)]">
+                        {t.category} · {t.language}
+                      </p>
+                      {canManage && t.id && (
+                        <div className="pt-2 border-t border-[var(--loa-border)] flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTemplate(t.id, t.name)}
+                            className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {flows.length > 0 && (
+                <div className="loa-card p-5 space-y-2.5">
+                  <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--loa-text)]">
+                    <Workflow size={15} />
+                    WhatsApp Flows ({flows.length})
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {flows.map((f: any) => (
+                      <span key={f.id} className="px-3 py-1.5 rounded-xl bg-[var(--loa-surface-muted)] text-[12.5px]">
+                        {f.name || f.id} · {f.status || ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =========================================
+          TAB 4: COMENTARIOS & MENCIONES
+          ========================================= */}
+      {tab === 'social' && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSocialSub('comments')}
+              className={`px-3.5 py-1.5 rounded-xl text-[13px] font-medium cursor-pointer ${
+                socialSub === 'comments' ? 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)]' : 'text-[var(--loa-text-secondary)]'
+              }`}
+            >
+              <MessageCircle size={13} className="inline mr-1.5" />
+              Comentarios
+            </button>
+            <button
+              type="button"
+              onClick={() => setSocialSub('mentions')}
+              className={`px-3.5 py-1.5 rounded-xl text-[13px] font-medium cursor-pointer ${
+                socialSub === 'mentions' ? 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)]' : 'text-[var(--loa-text-secondary)]'
+              }`}
+            >
+              <AtSign size={13} className="inline mr-1.5" />
+              Menciones
+            </button>
+          </div>
+
+          <div className="loa-card divide-y divide-[var(--loa-border)]">
+            {loadingSocial ? (
+              <div className="py-12 flex justify-center"><Loader2 size={18} className="animate-spin text-[var(--loa-text-muted)]" /></div>
+            ) : socialSub === 'comments' ? (
+              comments.length === 0 ? (
+                <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin comentarios registrados.</div>
+              ) : (
+                comments.map((c: any) => (
+                  <div key={c.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-[13.5px] font-semibold text-[var(--loa-text)]">{c.author_name || c.from?.name || 'Usuario'}</p>
+                      <p className="text-[13px] text-[var(--loa-text-secondary)] break-words">{c.text || c.message}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button type="button" onClick={() => setReplySocialModal({ kind: 'comment', id: c.id, label: 'Responder en público' })} className="px-2.5 py-1.5 rounded-lg border border-[var(--loa-border)] text-[12px] cursor-pointer">Responder</button>
+                      <button type="button" onClick={() => setReplySocialModal({ kind: 'private', id: c.id, label: 'Responder por DM privado' })} className="px-2.5 py-1.5 rounded-lg border border-[var(--loa-border)] text-[12px] cursor-pointer">DM</button>
+                      <button type="button" onClick={async () => { await octuviaApi.likeComment(c.id).catch(() => {}); showToast('Me gusta aplicado', 'success'); }} className="p-1.5 rounded-lg hover:bg-[var(--loa-surface-hover)] cursor-pointer"><Heart size={14} /></button>
+                      <button type="button" onClick={async () => { await (c.is_hidden ? octuviaApi.unhideComment(c.id) : octuviaApi.hideComment(c.id)).catch(() => {}); showToast('Visibilidad actualizada', 'info'); loadSocial(); }} className="p-1.5 rounded-lg hover:bg-[var(--loa-surface-hover)] cursor-pointer">{c.is_hidden ? <Eye size={14} /> : <EyeOff size={14} />}</button>
+                      <button type="button" onClick={() => confirmAction({ title: '¿Borrar comentario?', description: 'Esta acción no se puede deshacer.', confirmText: 'Borrar', destructive: true, onConfirm: async () => { await octuviaApi.deleteComment(c.id); loadSocial(); } })} className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"><Trash2 size={14} /></button>
+                    </div>
+                  </div>
+                ))
+              )
+            ) : mentions.length === 0 ? (
+              <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin menciones registradas.</div>
+            ) : (
+              mentions.map((m: any) => (
+                <div key={m.id} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] font-semibold text-[var(--loa-text)]">{m.author_name || m.username || m.id}</p>
+                    <p className="text-[13px] text-[var(--loa-text-secondary)]">{m.text || m.caption || ''}</p>
+                  </div>
+                  <button type="button" onClick={() => setReplySocialModal({ kind: 'mention', id: m.id, label: 'Responder mención' })} className="px-3 py-1.5 rounded-lg border border-[var(--loa-border)] text-[12px] cursor-pointer shrink-0">Responder</button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          TAB 5: LEADS & CONVERSIONES
+          ========================================= */}
+      {tab === 'leads' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {(
+                [
+                  { k: 'leads', l: 'Leads', i: Users },
+                  { k: 'forms', l: 'Formularios', i: FileText },
+                  { k: 'conversions', l: 'Conversiones CAPI', i: TrendingUp },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.k}
+                  type="button"
+                  onClick={() => setLeadsSub(s.k)}
+                  className={`px-3.5 py-1.5 rounded-xl text-[13px] font-medium cursor-pointer flex items-center gap-1.5 ${
+                    leadsSub === s.k ? 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)]' : 'text-[var(--loa-text-secondary)]'
+                  }`}
+                >
+                  <s.i size={13} />
+                  {s.l}
+                </button>
+              ))}
+            </div>
+            {leadsSub === 'conversions' && canSend && (
+              <button type="button" onClick={() => setConvModal(true)} className={primaryBtn.className} style={primaryBtn.style}>
+                <Plus size={14} />
+                Enviar conversión
+              </button>
+            )}
+          </div>
+
+          <div className="loa-card divide-y divide-[var(--loa-border)]">
+            {loadingLeads ? (
+              <div className="py-12 flex justify-center"><Loader2 size={18} className="animate-spin text-[var(--loa-text-muted)]" /></div>
+            ) : leadsSub === 'leads' ? (
+              leads.length === 0 ? (
+                <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin leads registrados.</div>
+              ) : (
+                leads.map((l: any) => (
+                  <div key={l.id} className="p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold text-[var(--loa-text)]">{l.full_name || l.name || l.id}</p>
+                      <p className="text-[12px] text-[var(--loa-text-muted)]">{l.email || l.phone || ''}</p>
+                    </div>
+                    <span className="text-[11px] text-[var(--loa-text-muted)]">{formatShortTime(l.created_at)}</span>
+                  </div>
+                ))
+              )
+            ) : leadsSub === 'forms' ? (
+              leadForms.length === 0 ? (
+                <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin formularios de leads.</div>
+              ) : (
+                leadForms.map((f: any) => (
+                  <div key={f.id} className="p-4 flex items-center justify-between gap-3">
+                    <p className="text-[13.5px] font-semibold text-[var(--loa-text)]">{f.name || f.id}</p>
+                    <span className={getBadgeClasses('neutral')}>{f.status || 'Activo'}</span>
+                  </div>
+                ))
+              )
+            ) : conversions.length === 0 ? (
+              <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin conversiones enviadas.</div>
+            ) : (
+              conversions.map((cv: any) => (
+                <div key={cv.id} className="p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[13.5px] font-semibold text-[var(--loa-text)]">{cv.event_name}</p>
+                    <p className="text-[12px] text-[var(--loa-text-muted)]">{cv.contact_phone || cv.conversation_id || cv.id}</p>
+                  </div>
+                  <span className={getBadgeClasses('mint')}>{cv.value ? `${cv.currency || 'PEN'} ${cv.value}` : cv.status || 'OK'}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          TAB 6: PUBLICACIONES & COLAS
+          ========================================= */}
+      {tab === 'posts' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPostsSub('posts')}
+                className={`px-3.5 py-1.5 rounded-xl text-[13px] font-medium cursor-pointer flex items-center gap-1.5 ${
+                  postsSub === 'posts' ? 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)]' : 'text-[var(--loa-text-secondary)]'
+                }`}
+              >
+                <Share2 size={13} />
+                Publicaciones
+              </button>
+              <button
+                type="button"
+                onClick={() => setPostsSub('queues')}
+                className={`px-3.5 py-1.5 rounded-xl text-[13px] font-medium cursor-pointer flex items-center gap-1.5 ${
+                  postsSub === 'queues' ? 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)]' : 'text-[var(--loa-text-secondary)]'
+                }`}
+              >
+                <CalendarClock size={13} />
+                Colas
+              </button>
+            </div>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => (postsSub === 'posts' ? setPostModal(true) : setQueueModal(true))}
+                className={primaryBtn.className}
+                style={primaryBtn.style}
+              >
+                <Plus size={14} />
+                {postsSub === 'posts' ? 'Nueva publicación' : 'Nueva cola'}
+              </button>
+            )}
+          </div>
+
+          <div className="loa-card divide-y divide-[var(--loa-border)]">
+            {loadingPosts ? (
+              <div className="py-12 flex justify-center"><Loader2 size={18} className="animate-spin text-[var(--loa-text-muted)]" /></div>
+            ) : postsSub === 'posts' ? (
+              posts.length === 0 ? (
+                <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin publicaciones en Facebook / Instagram.</div>
+              ) : (
+                posts.map((p: any) => (
+                  <div key={p.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-[13.5px] font-medium text-[var(--loa-text)] line-clamp-2">{p.content || p.caption || p.id}</p>
+                      <span className={getBadgeClasses('neutral')}>{p.status || 'draft'}</span>
+                    </div>
+                    {canManage && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onClick={async () => { await octuviaApi.pinPost(p.id).catch(() => {}); showToast('Publicación fijada', 'success'); }} className="p-1.5 rounded-lg hover:bg-[var(--loa-surface-hover)] cursor-pointer" title="Fijar"><Pin size={14} /></button>
+                        <button type="button" onClick={async () => { await octuviaApi.retryPost(p.id).catch(() => {}); showToast('Reintento enviado', 'info'); }} className="p-1.5 rounded-lg hover:bg-[var(--loa-surface-hover)] cursor-pointer" title="Reintentar"><RotateCw size={14} /></button>
+                        <button type="button" onClick={() => confirmAction({ title: '¿Borrar publicación?', description: 'Se eliminará la publicación.', confirmText: 'Borrar', destructive: true, onConfirm: async () => { await octuviaApi.deletePost(p.id); loadPostsAndQueues(); } })} className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"><Trash2 size={14} /></button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )
+            ) : queues.length === 0 ? (
+              <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin colas de publicación configuradas.</div>
+            ) : (
+              queues.map((q: any) => (
+                <div key={q.id} className="p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[13.5px] font-semibold text-[var(--loa-text)]">{q.name}</p>
+                    <p className="text-[12px] text-[var(--loa-text-muted)]">{q.timezone}</p>
+                  </div>
+                  {canManage && (
+                    <button type="button" onClick={() => confirmAction({ title: '¿Borrar cola?', description: `Se eliminará "${q.name}".`, confirmText: 'Borrar', destructive: true, onConfirm: async () => { await octuviaApi.deleteQueue(q.id); loadPostsAndQueues(); } })} className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"><Trash2 size={14} /></button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          TAB 7: WEBHOOKS & DIAGNÓSTICO
+          ========================================= */}
+      {tab === 'webhooks' && (
+        <div className="space-y-4">
+          {/* Receptor local de webhooks del tenant */}
+          <div className="loa-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[12px] font-medium text-[var(--loa-text-muted)]">URL receptora de este tenant</p>
+              <p className="text-[12.5px] font-mono text-[var(--loa-text)] truncate mt-0.5">
+                {`${window.location.origin}${status.webhookUrl}`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={copyWebhookUrl}
+              className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              {copiedWebhook ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+              {copiedWebhook ? 'Copiada' : 'Copiar URL'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {(
+                [
+                  { k: 'endpoints', l: 'Endpoints', i: Webhook },
+                  { k: 'events', l: 'Eventos', i: Activity },
+                  { k: 'diagnostics', l: 'Diagnóstico', i: Search },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.k}
+                  type="button"
+                  onClick={() => setWhSub(s.k)}
+                  className={`px-3.5 py-1.5 rounded-xl text-[13px] font-medium cursor-pointer flex items-center gap-1.5 ${
+                    whSub === s.k ? 'bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[var(--loa-text)]' : 'text-[var(--loa-text-secondary)]'
+                  }`}
+                >
+                  <s.i size={13} />
+                  {s.l}
+                </button>
+              ))}
+            </div>
+            {whSub === 'endpoints' && canManage && (
+              <button type="button" onClick={() => setWhModal(true)} className={primaryBtn.className} style={primaryBtn.style}>
+                <Plus size={14} />
+                Nuevo endpoint
+              </button>
+            )}
+          </div>
+
+          {whSub === 'diagnostics' && (
+            <form onSubmit={handleTraceMessage} className="loa-card p-4 flex flex-col sm:flex-row gap-2">
+              <input
+                value={traceMsgId}
+                onChange={(e) => setTraceMsgId(e.target.value)}
+                placeholder="Trazar mensaje por ID (ej. msg_01J8...)"
+                className={`${inputCls} flex-1`}
+              />
+              <button type="submit" className={primaryBtn.className} style={primaryBtn.style}>
+                <Search size={14} />
+                Trazar
+              </button>
+            </form>
+          )}
+
+          {traceResult && whSub === 'diagnostics' && (
+            <pre className="loa-card p-4 text-[12px] font-mono overflow-x-auto max-h-60 text-[var(--loa-text-secondary)]">
+              {JSON.stringify(traceResult, null, 2)}
+            </pre>
+          )}
+
+          <div className="loa-card divide-y divide-[var(--loa-border)]">
+            {loadingWh ? (
+              <div className="py-12 flex justify-center"><Loader2 size={18} className="animate-spin text-[var(--loa-text-muted)]" /></div>
+            ) : whSub === 'endpoints' ? (
+              whEndpoints.length === 0 ? (
+                <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin endpoints webhook registrados.</div>
+              ) : (
+                whEndpoints.map((ep: any) => (
+                  <div key={ep.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold text-[var(--loa-text)] truncate">{ep.description || ep.url}</p>
+                      <p className="text-[12px] font-mono text-[var(--loa-text-muted)] truncate">{ep.url}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button type="button" onClick={async () => { await octuviaApi.testWebhookEndpoint(ep.id); showToast('Evento de prueba enviado', 'success'); }} className="px-2.5 py-1.5 rounded-lg border border-[var(--loa-border)] text-[12px] flex items-center gap-1 cursor-pointer"><Play size={12} />Probar</button>
+                      <button type="button" onClick={async () => { await octuviaApi.rotateWebhookSecret(ep.id); showToast('Secreto rotado', 'info'); }} className="px-2.5 py-1.5 rounded-lg border border-[var(--loa-border)] text-[12px] cursor-pointer">Rotar</button>
+                      <button type="button" onClick={() => confirmAction({ title: '¿Eliminar webhook?', description: ep.url, confirmText: 'Eliminar', destructive: true, onConfirm: async () => { await octuviaApi.deleteWebhookEndpoint(ep.id); loadWebhooksAndDiag(); } })} className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"><Trash2 size={14} /></button>
+                    </div>
+                  </div>
+                ))
+              )
+            ) : whSub === 'events' ? (
+              whEvents.length === 0 ? (
+                <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin eventos recientes.</div>
+              ) : (
+                whEvents.map((ev: any) => (
+                  <div key={ev.id} className="p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-mono font-semibold text-[var(--loa-text)]">{ev.type || ev.event}</p>
+                      <p className="text-[11.5px] text-[var(--loa-text-muted)]">{ev.id}</p>
+                    </div>
+                    <span className="text-[11px] text-[var(--loa-text-muted)]">{formatShortTime(ev.created_at)}</span>
+                  </div>
+                ))
+              )
+            ) : diagRequests.length === 0 ? (
+              <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">Sin peticiones de diagnóstico.</div>
+            ) : (
+              diagRequests.map((r: any) => (
+                <div key={r.id} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-mono text-[var(--loa-text)]">{r.method} {r.path || r.endpoint}</p>
+                    <p className="text-[11.5px] text-[var(--loa-text-muted)]">{r.id}</p>
+                  </div>
+                  <span className={getBadgeClasses(Number(r.status_code || r.status) < 400 ? 'mint' : 'neutral')}>
+                    HTTP {r.status_code || r.status}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          MODALES
+          ========================================= */}
+      {directModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Nuevo mensaje</h3>
+              <button type="button" onClick={() => setDirectModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleSendDirectMessage} className="p-5 space-y-3 overflow-y-auto">
+              <input required value={dmTo} onChange={(e) => setDmTo(e.target.value)} placeholder="Destino E.164 (ej. +51987654321)" className={inputCls} />
+              <CustomSelect
+                value={dmType}
+                onChange={setDmType}
+                options={[
+                  { value: 'text', label: 'Texto' },
+                  { value: 'template', label: 'Plantilla (Template)' },
+                  { value: 'image', label: 'Imagen (URL)' },
+                  { value: 'document', label: 'Documento (URL)' },
+                  { value: 'video', label: 'Video (URL)' },
+                  { value: 'audio', label: 'Audio (URL)' },
+                ]}
+              />
+              {dmType === 'text' && (
+                <textarea required rows={3} value={dmText} onChange={(e) => setDmText(e.target.value)} placeholder="Escribe el mensaje..." className={inputCls} />
+              )}
+              {dmType === 'template' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <input required value={dmTemplateName} onChange={(e) => setDmTemplateName(e.target.value)} placeholder="nombre_plantilla" className={inputCls} />
+                  <input value={dmTemplateLang} onChange={(e) => setDmTemplateLang(e.target.value)} placeholder="es" className={inputCls} />
+                </div>
+              )}
+              {['image', 'video', 'audio', 'document'].includes(dmType) && (
+                <div className="flex items-center gap-2">
+                  <Paperclip size={14} className="text-[var(--loa-text-muted)] shrink-0" />
+                  <input required value={dmMediaUrl} onChange={(e) => setDmMediaUrl(e.target.value)} placeholder="https://..." className={inputCls} />
+                </div>
+              )}
+              <button type="submit" disabled={sendingDm} className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>
+                {sendingDm ? 'Enviando...' : 'Enviar mensaje'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {connectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Generar Connect Link</h3>
+              <button type="button" onClick={() => setConnectModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateConnectLink} className="p-5 space-y-3">
+              <CustomSelect
+                value={clPlatform}
+                onChange={setClPlatform}
+                options={[
+                  { value: 'whatsapp', label: 'WhatsApp' },
+                  { value: 'facebook', label: 'Messenger (Facebook)' },
+                  { value: 'instagram', label: 'Instagram DM' },
+                  { value: 'tiktok', label: 'TikTok' },
+                ]}
+              />
+              {clPlatform === 'whatsapp' && (
+                <CustomSelect
+                  value={clOnboarding}
+                  onChange={setClOnboarding}
+                  options={[
+                    { value: 'cloud_api', label: 'Solo Cloud API' },
+                    { value: 'business_app', label: 'Coexistencia WhatsApp Business App' },
+                  ]}
+                />
+              )}
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Generar enlace</button>
+              {clResultUrl && (
+                <a href={clResultUrl} target="_blank" rel="noreferrer" className="block p-3 rounded-xl bg-[var(--loa-surface-muted)] text-[12px] font-mono break-all text-[var(--loa-accent)]">
+                  {clResultUrl}
+                </a>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {credModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">WhatsApp Cloud API</h3>
+              <button type="button" onClick={() => setCredModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleConnectCredentials} autoComplete="off" className="p-5 space-y-3 overflow-y-auto">
+              <input required value={waWabaId} onChange={(e) => setWaWabaId(e.target.value)} placeholder="WABA ID" className={inputCls} />
+              <input required value={waPhoneId} onChange={(e) => setWaPhoneId(e.target.value)} placeholder="Phone Number ID" className={inputCls} />
+              <input required type="password" value={waToken} onChange={(e) => setWaToken(e.target.value)} placeholder="System User Access Token" autoComplete="new-password" className={inputCls} />
+              <input type="password" value={waSecret} onChange={(e) => setWaSecret(e.target.value)} placeholder="App Secret (opcional)" autoComplete="new-password" className={inputCls} />
+              <input value={waPin} onChange={(e) => setWaPin(e.target.value)} placeholder="PIN 6 dígitos (opcional)" className={inputCls} />
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Conectar número</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {waProfileModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Perfil WhatsApp</h3>
+              <button type="button" onClick={() => setWaProfileModal(null)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleSaveWaProfile} className="p-5 space-y-3">
+              <input value={waAbout} onChange={(e) => setWaAbout(e.target.value)} placeholder="Info / About (máx 139 caracteres)" className={inputCls} />
+              <textarea rows={3} value={waDesc} onChange={(e) => setWaDesc(e.target.value)} placeholder="Descripción del negocio" className={inputCls} />
+              <input value={waEmail} onChange={(e) => setWaEmail(e.target.value)} placeholder="Email de contacto" className={inputCls} />
+              <input value={waTimezone} onChange={(e) => setWaTimezone(e.target.value)} placeholder="Zona horaria (ej. America/Lima)" className={inputCls} />
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Guardar perfil</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {tplModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Nueva plantilla WhatsApp</h3>
+              <button type="button" onClick={() => setTplModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateTemplate} className="p-5 space-y-3">
+              <input required value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="nombre_en_snake_case" className={inputCls} />
+              <div className="grid grid-cols-2 gap-2">
+                <input value={tplLang} onChange={(e) => setTplLang(e.target.value)} placeholder="es" className={inputCls} />
+                <CustomSelect value={tplCategory} onChange={setTplCategory} options={[{ value: 'UTILITY', label: 'UTILITY' }, { value: 'MARKETING', label: 'MARKETING' }, { value: 'AUTHENTICATION', label: 'AUTHENTICATION' }]} />
+              </div>
+              <textarea required rows={3} value={tplBody} onChange={(e) => setTplBody(e.target.value)} placeholder="Hola {{1}}, tu pedido está listo." className={inputCls} />
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Crear plantilla</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {replySocialModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">{replySocialModal.label}</h3>
+              <button type="button" onClick={() => setReplySocialModal(null)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleSocialReply} className="p-5 space-y-3">
+              <textarea required rows={3} value={replySocialText} onChange={(e) => setReplySocialText(e.target.value)} placeholder="Escribe tu respuesta..." className={inputCls} />
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Enviar</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {convModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Enviar conversión CAPI</h3>
+              <button type="button" onClick={() => setConvModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateConversion} className="p-5 space-y-3">
+              <CustomSelect value={cvEvent} onChange={setCvEvent} options={[{ value: 'Purchase', label: 'Purchase' }, { value: 'LeadSubmitted', label: 'LeadSubmitted' }, { value: 'QualifiedLead', label: 'QualifiedLead' }, { value: 'OrderCreated', label: 'OrderCreated' }]} />
+              <input value={cvConvId} onChange={(e) => setCvConvId(e.target.value)} placeholder="conversation_id (opcional)" className={inputCls} />
+              <input value={cvPhone} onChange={(e) => setCvPhone(e.target.value)} placeholder="Teléfono E.164 (opcional)" className={inputCls} />
+              <div className="grid grid-cols-2 gap-2">
+                <input type="number" step="0.01" value={cvValue} onChange={(e) => setCvValue(e.target.value)} placeholder="Monto" className={inputCls} />
+                <CustomSelect value={cvCurrency} onChange={setCvCurrency} options={[{ value: 'PEN', label: 'PEN' }, { value: 'USD', label: 'USD' }]} />
+              </div>
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Enviar conversión</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {postModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Nueva publicación</h3>
+              <button type="button" onClick={() => setPostModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreatePost} className="p-5 space-y-3">
+              <CustomSelect value={postPublishMode} onChange={setPostPublishMode} options={[{ value: 'draft', label: 'Borrador' }, { value: 'now', label: 'Publicar ahora' }, { value: 'queue', label: 'Agregar a cola' }]} />
+              <textarea required rows={3} value={postContent} onChange={(e) => setPostContent(e.target.value)} placeholder="Texto o leyenda..." className={inputCls} />
+              <input value={postMediaUrl} onChange={(e) => setPostMediaUrl(e.target.value)} placeholder="URL de imagen/video (opcional)" className={inputCls} />
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Guardar publicación</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {queueModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Nueva cola de publicación</h3>
+              <button type="button" onClick={() => setQueueModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateQueue} className="p-5 space-y-3">
+              <input required value={queueName} onChange={(e) => setQueueName(e.target.value)} placeholder="Nombre (ej. Horario de semana)" className={inputCls} />
+              <input required value={queueTz} onChange={(e) => setQueueTz(e.target.value)} placeholder="America/Lima" className={inputCls} />
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Crear cola</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {whModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)]">Nuevo endpoint webhook</h3>
+              <button type="button" onClick={() => setWhModal(false)} className="cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateWebhook} className="p-5 space-y-3">
+              <input required type="url" value={whUrl} onChange={(e) => setWhUrl(e.target.value)} placeholder="https://tu-dominio.com/api/octuvia/webhook/..." className={inputCls} />
+              <input value={whDesc} onChange={(e) => setWhDesc(e.target.value)} placeholder="Etiqueta (ej. Producción)" className={inputCls} />
+              <input value={whEventsInput} onChange={(e) => setWhEventsInput(e.target.value)} placeholder="message.*,account.*,whatsapp.*" className={inputCls} />
+              <button type="submit" className={`w-full justify-center ${primaryBtn.className}`} style={primaryBtn.style}>Crear endpoint</button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
