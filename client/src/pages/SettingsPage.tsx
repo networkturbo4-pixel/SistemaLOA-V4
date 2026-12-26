@@ -249,6 +249,7 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
   const [cProvider, setCProvider] = useState('Octuvia');
   const [cUrl, setCUrl] = useState('');
   const [cKey, setCKey] = useState('');
+  const [cWebhookSecret, setCWebhookSecret] = useState('');
   const [testingApiId, setTestingApiId] = useState<string | null>(null);
   const [testingDraftApi, setTestingDraftApi] = useState(false);
   const [draftTestStatus, setDraftTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -554,6 +555,7 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
     setCProvider(preset?.provider ?? 'Octuvia');
     setCUrl(preset?.baseUrl ?? '');
     setCKey('');
+    setCWebhookSecret('');
     setDraftTestStatus(null);
     setApiModal(true);
   };
@@ -564,6 +566,7 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
     setCProvider(conn.provider);
     setCUrl(conn.baseUrl || '');
     setCKey('');
+    setCWebhookSecret('');
     setDraftTestStatus(null);
     setApiModal(true);
   };
@@ -659,6 +662,7 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
           baseUrl: cUrl.trim(),
         };
         if (cKey.trim()) payload.apiKey = cKey.trim();
+        if (cWebhookSecret.trim()) payload.webhookSecret = cWebhookSecret.trim();
         await apiRequest(`/connections/${editingApiId}`, {
           method: 'PATCH',
           body: JSON.stringify(payload),
@@ -672,6 +676,7 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
             provider: cProvider,
             baseUrl: cUrl.trim(),
             apiKey: cKey.trim(),
+            webhookSecret: cWebhookSecret.trim(),
           }),
         });
         showToast('Conexión API registrada', 'success');
@@ -680,6 +685,7 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
       setCName('');
       setCUrl('');
       setCKey('');
+      setCWebhookSecret('');
       setApiModal(false);
       await loadSettingsData();
     } catch (err) {
@@ -2469,6 +2475,19 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                                 <p className="text-[11px] font-mono text-[var(--loa-text-secondary)] truncate bg-[var(--loa-surface-muted)] px-2.5 py-1.5 rounded-lg" title={getOctuviaWebhookUrl()}>
                                   {getOctuviaWebhookUrl() || 'Sin slug de tenant'}
                                 </p>
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-medium text-[var(--loa-text-muted)]">
+                                      Webhook Secret (whsec)
+                                    </p>
+                                    <p className="text-[11.5px] font-mono text-[var(--loa-text-secondary)] truncate mt-0.5">
+                                      {conn.webhookSecret || 'No configurado'}
+                                    </p>
+                                  </div>
+                                  <span className={getBadgeClasses(conn.hasWebhookSecret ? 'mint' : 'neutral')}>
+                                    {conn.hasWebhookSecret ? 'Firmado' : 'Sin whsec'}
+                                  </span>
+                                </div>
                               </div>
                             )}
 
@@ -2801,22 +2820,43 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                 />
               </div>
               {cProvider === 'Octuvia' && (
-                <div className="p-3 rounded-xl bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11.5px] font-medium text-[var(--loa-text-secondary)]">Webhook URL (pegar en Octuvia)</span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyWebhook(getOctuviaWebhookUrl(), 'modal-wh')}
-                      className="text-[11.5px] font-medium text-[var(--loa-accent)] hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      {copiedWebhookId === 'modal-wh' ? <Check size={12} /> : <Copy size={12} />}
-                      {copiedWebhookId === 'modal-wh' ? 'Copiada' : 'Copiar'}
-                    </button>
+                <>
+                  <div className="space-y-1">
+                    <label className="text-[12px] font-medium text-[var(--loa-text-secondary)]">
+                      Webhook Signing Secret (whsec_...) {editingApiId ? '(dejar vacío para conservar actual)' : ''}
+                    </label>
+                    <input
+                      type="password"
+                      value={cWebhookSecret}
+                      onChange={(e) => setCWebhookSecret(e.target.value)}
+                      autoComplete="new-password"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
+                      placeholder="whsec_..."
+                      className={inputCls}
+                    />
+                    <p className="text-[11px] text-[var(--loa-text-muted)]">
+                      Se usa para verificar la firma HMAC-SHA256 (<code className="font-mono">X-Octuvia-Signature</code>).
+                    </p>
                   </div>
-                  <p className="text-[11.5px] font-mono text-[var(--loa-text)] break-all">
-                    {getOctuviaWebhookUrl() || 'Se generará según el slug del tenant'}
-                  </p>
-                </div>
+                  <div className="p-3 rounded-xl bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-medium text-[var(--loa-text-secondary)]">Webhook URL (pegar en Octuvia)</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyWebhook(getOctuviaWebhookUrl(), 'modal-wh')}
+                        className="text-[11.5px] font-medium text-[var(--loa-accent)] hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedWebhookId === 'modal-wh' ? <Check size={12} /> : <Copy size={12} />}
+                        {copiedWebhookId === 'modal-wh' ? 'Copiada' : 'Copiar'}
+                      </button>
+                    </div>
+                    <p className="text-[11.5px] font-mono text-[var(--loa-text)] break-all">
+                      {getOctuviaWebhookUrl() || 'Se generará según el slug del tenant'}
+                    </p>
+                  </div>
+                </>
               )}
               {draftTestStatus && (
                 <div
