@@ -214,6 +214,9 @@ export interface ApiConnection {
   provider: string;
   baseUrl: string;
   apiKey: string;
+  hasKey?: boolean;
+  webhookSecret?: string;
+  hasWebhookSecret?: boolean;
   isActive: boolean;
   lastCheckAt: string | null;
   lastStatus: string;

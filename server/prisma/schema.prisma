@@ -133,9 +133,10 @@ model ApiConnection {
   tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   name        String
   provider    String
-  baseUrl     String    @default("")
-  apiKey      String    @default("")
-  isActive    Boolean   @default(true)
+  baseUrl       String    @default("")
+  apiKey        String    @default("")
+  webhookSecret String    @default("")
+  isActive      Boolean   @default(true)
   lastCheckAt DateTime?
   lastStatus  String    @default("Sin probar")
   createdAt   DateTime  @default(now())

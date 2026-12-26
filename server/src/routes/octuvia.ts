@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
@@ -201,7 +202,7 @@ router.get('/status', requireAuth, requirePermission(...VIEW_PERMS), async (req:
 });
 
 // Receptor público de webhooks por tenant (cada tenant tiene su slug único)
-router.post('/webhook/:tenantSlug', async (req, res) => {
+router.post('/webhook/:tenantSlug', async (req: Request & { rawBody?: string }, res: Response) => {
   const slug = String(req.params.tenantSlug);
   const tenant = await prisma.tenant.findUnique({ where: { slug }, select: { id: true } });
   if (!tenant) {
@@ -209,9 +210,42 @@ router.post('/webhook/:tenantSlug', async (req, res) => {
     return;
   }
 
+  const conn = await getOctuviaConnection(tenant.id);
+  const secret = (conn?.webhookSecret || '').trim();
+  let signatureVerified = false;
+
+  if (secret) {
+    const ts = req.header('X-Octuvia-Timestamp') || '';
+    const sigHeader = req.header('X-Octuvia-Signature') || '';
+    const rawBody = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body ?? {});
+
+    if (!ts || !sigHeader) {
+      res.status(401).json({ ok: false, error: 'Faltan headers de firma X-Octuvia-Timestamp o X-Octuvia-Signature' });
+      return;
+    }
+
+    const expectedHex = crypto
+      .createHmac('sha256', secret)
+      .update(`${ts}.${rawBody}`)
+      .digest('hex');
+    const providedHex = sigHeader.startsWith('v1=') ? sigHeader.slice(3).trim() : sigHeader.trim();
+
+    const expectedBuf = Buffer.from(expectedHex, 'utf8');
+    const providedBuf = Buffer.from(providedHex, 'utf8');
+    const valid =
+      expectedBuf.length === providedBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+    if (!valid) {
+      res.status(401).json({ ok: false, error: 'Firma webhook inválida' });
+      return;
+    }
+    signatureVerified = true;
+  }
+
   const eventType = req.body?.type || req.body?.event || 'unknown';
-  console.log(`[OCTUVIA WEBHOOK] tenant=${slug} event=${eventType}`);
-  res.status(200).json({ ok: true, received: true, event: eventType });
+  console.log(`[OCTUVIA WEBHOOK] tenant=${slug} event=${eventType} verified=${signatureVerified}`);
+  res.status(200).json({ ok: true, received: true, event: eventType, signatureVerified });
 });
 
 // ==========================================

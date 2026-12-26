@@ -10,6 +10,7 @@ const connectionSchema = z.object({
   provider: z.string().min(2, 'Proveedor requerido'),
   baseUrl: z.string().optional(),
   apiKey: z.string().optional(),
+  webhookSecret: z.string().optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -20,11 +21,13 @@ function maskApiKey(key?: string | null): string {
   return `${prefix}••••${key.slice(-4)}`;
 }
 
-function serializeConnection<T extends { apiKey: string }>(conn: T) {
+function serializeConnection<T extends { apiKey: string; webhookSecret?: string | null }>(conn: T) {
   return {
     ...conn,
     hasKey: Boolean(conn.apiKey),
     apiKey: maskApiKey(conn.apiKey),
+    hasWebhookSecret: Boolean(conn.webhookSecret),
+    webhookSecret: maskApiKey(conn.webhookSecret),
   };
 }
 
@@ -52,6 +55,7 @@ router.post('/', requireAuth, requirePermission('api.gestionar'), async (req: Au
       provider: parsed.data.provider,
       baseUrl: parsed.data.baseUrl ?? '',
       apiKey: parsed.data.apiKey ?? '',
+      webhookSecret: parsed.data.webhookSecret ?? '',
       isActive: parsed.data.isActive ?? true,
     },
   });
@@ -69,9 +73,12 @@ router.patch('/:id', requireAuth, requirePermission('api.gestionar'), async (req
   }
 
   const data = { ...parsed.data };
-  // Evitar sobrescribir la llave real si el cliente reenvía el valor enmascarado
+  // Evitar sobrescribir la llave o webhookSecret real si el cliente reenvía el valor enmascarado
   if (typeof data.apiKey === 'string' && data.apiKey.includes('••••')) {
     delete data.apiKey;
+  }
+  if (typeof data.webhookSecret === 'string' && data.webhookSecret.includes('••••')) {
+    delete data.webhookSecret;
   }
 
   await prisma.apiConnection.updateMany({
