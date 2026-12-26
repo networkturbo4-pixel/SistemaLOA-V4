@@ -1,7 +1,14 @@
 import { Router } from 'express';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 const router = Router();
 const APP_VERSION = '4.0.0';
@@ -110,6 +117,51 @@ router.post('/check-update', requireAuth, requirePermission('backups.gestionar')
           : 'Error al verificar actualizaciones en GitHub.',
     });
   }
+});
+
+router.post('/apply-update', requireAuth, requirePermission('backups.gestionar'), async (_req: AuthRequest, res) => {
+  const { branch } = getUpdateConfig();
+  const scriptPath = path.join(REPO_ROOT, 'scripts', 'update-production.sh');
+
+  if (!fs.existsSync(scriptPath)) {
+    res.status(404).json({ error: 'No se encontró scripts/update-production.sh en el servidor.' });
+    return;
+  }
+
+  execFile(
+    'bash',
+    [scriptPath],
+    {
+      cwd: REPO_ROOT,
+      env: { ...process.env, GITHUB_BRANCH: branch },
+      timeout: 5 * 60 * 1000,
+      maxBuffer: 4 * 1024 * 1024,
+    },
+    (err, stdout, stderr) => {
+      if (err) {
+        res.status(500).json({
+          error: `Error al aplicar actualización: ${err.message}`,
+          output: `${stdout}\n${stderr}`.trim().slice(-2000),
+        });
+        return;
+      }
+
+      // Asegurar archivo tmp/restart.txt para Phusion Passenger (cPanel)
+      try {
+        const tmpDir = path.join(REPO_ROOT, 'tmp');
+        fs.mkdirSync(tmpDir, { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, 'restart.txt'), `${new Date().toISOString()}\n`, 'utf8');
+      } catch {
+        // Ignorar si no tiene permisos sobre tmp
+      }
+
+      res.json({
+        ok: true,
+        message: 'Actualización aplicada. El servidor Node.js se está reiniciando automáticamente.',
+        output: `${stdout}\n${stderr}`.trim().slice(-2000),
+      });
+    },
+  );
 });
 
 router.post('/export', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
