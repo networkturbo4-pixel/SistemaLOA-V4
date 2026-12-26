@@ -19,6 +19,7 @@ import clientRoutes from './routes/clients.js';
 import installationRoutes from './routes/installations.js';
 import inventoryRoutes from './routes/inventory.js';
 import facturaloRoutes from './routes/facturalo.js';
+import octuviaRoutes from './routes/octuvia.js';
 import publicDocsRoutes from './routes/publicDocs.js';
 import portalRoutes from './routes/portal.js';
 
@@ -71,6 +72,7 @@ app.use('/api/clients', clientRoutes);
 app.use('/api/installations', installationRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/facturalo', facturaloRoutes);
+app.use('/api/octuvia', octuviaRoutes);
 app.use('/api/public', publicDocsRoutes);
 app.use('/api/portal', portalRoutes);
 
