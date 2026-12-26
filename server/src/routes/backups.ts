@@ -1,0 +1,261 @@
+import { Router } from 'express';
+import { execFileSync } from 'node:child_process';
+import { prisma } from '../lib/prisma.js';
+import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+
+const router = Router();
+const APP_VERSION = '4.0.0';
+const DEFAULT_GITHUB_REPO = 'networkturbo4-pixel/SistemaLOA-V4';
+const DEFAULT_GITHUB_BRANCH = 'main';
+
+function getUpdateConfig() {
+  const repo = (process.env.GITHUB_REPO || DEFAULT_GITHUB_REPO).trim();
+  const branch = (process.env.GITHUB_BRANCH || DEFAULT_GITHUB_BRANCH).trim();
+  const token = (process.env.GITHUB_TOKEN || '').trim();
+  return { repo, branch, token };
+}
+
+function getLocalCommit(): string | null {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+router.get('/', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const { repo, branch } = getUpdateConfig();
+  const logs = await prisma.backupLog.findMany({
+    where: { tenantId },
+    orderBy: { createdAt: 'desc' },
+    take: 25,
+  });
+
+  res.json({
+    version: APP_VERSION,
+    channel: 'Stable',
+    repo,
+    branch,
+    localCommit: getLocalCommit(),
+    lastCheckedAt: new Date().toISOString(),
+    updateAvailable: false,
+    logs,
+  });
+});
+
+router.post('/check-update', requireAuth, requirePermission('backups.gestionar'), async (_req: AuthRequest, res) => {
+  const { repo, branch, token } = getUpdateConfig();
+  const localCommit = getLocalCommit();
+
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'SISTEMA-LOA-V4-Updater',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const response = await fetch(
+      `https://api.github.com/repos/${repo}/commits/${encodeURIComponent(branch)}`,
+      { headers, signal: AbortSignal.timeout(10000) },
+    );
+
+    if (!response.ok) {
+      res.status(502).json({
+        error: `No se pudo consultar GitHub (${response.status}). Verifica GITHUB_REPO, GITHUB_BRANCH y GITHUB_TOKEN si el repo es privado.`,
+      });
+      return;
+    }
+
+    const data = (await response.json()) as {
+      sha?: string;
+      html_url?: string;
+      commit?: {
+        message?: string;
+        author?: { date?: string; name?: string };
+      };
+    };
+
+    const remoteCommit = data.sha || null;
+    const updateAvailable = Boolean(localCommit && remoteCommit && localCommit !== remoteCommit);
+    const compareUrl =
+      localCommit && remoteCommit && localCommit !== remoteCommit
+        ? `https://github.com/${repo}/compare/${localCommit.slice(0, 7)}...${remoteCommit.slice(0, 7)}`
+        : `https://github.com/${repo}/commits/${branch}`;
+
+    res.json({
+      version: APP_VERSION,
+      repo,
+      branch,
+      localCommit,
+      remoteCommit,
+      remoteMessage: data.commit?.message?.split('\n')[0] || '',
+      remoteDate: data.commit?.author?.date || null,
+      remoteAuthor: data.commit?.author?.name || '',
+      updateAvailable,
+      compareUrl,
+      commitUrl: data.html_url || `https://github.com/${repo}`,
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? `Error al verificar actualizaciones en GitHub: ${err.message}`
+          : 'Error al verificar actualizaciones en GitHub.',
+    });
+  }
+});
+
+router.post('/export', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const [tenant, settings, roles, users, apiConnections] = await Promise.all([
+    prisma.tenant.findUnique({ where: { id: tenantId } }),
+    prisma.workspaceSettings.findUnique({ where: { tenantId } }),
+    prisma.roleDefinition.findMany({ where: { tenantId } }),
+    prisma.user.findMany({
+      where: { tenantId },
+      select: { id: true, name: true, email: true, title: true, role: true, isActive: true },
+    }),
+    prisma.apiConnection.findMany({
+      where: { tenantId },
+      select: { name: true, provider: true, baseUrl: true, isActive: true },
+    }),
+  ]);
+
+  const payload = {
+    meta: {
+      system: 'SISTEMA LOA V4',
+      version: APP_VERSION,
+      exportedAt: new Date().toISOString(),
+      tenantSlug: tenant?.slug,
+    },
+    tenant: tenant
+      ? {
+          name: tenant.name,
+          ruc: tenant.ruc,
+          address: tenant.address,
+          phone: tenant.phone,
+          whatsapp: tenant.whatsapp,
+          currency: tenant.currency,
+          planName: tenant.planName,
+        }
+      : null,
+    settings: settings
+      ? {
+          name: settings.name,
+          tagline: settings.tagline,
+          theme: settings.theme,
+          accentColor: settings.accentColor,
+          pauseNotifications: settings.pauseNotifications,
+        }
+      : null,
+    roles: roles.map((r) => ({
+      name: r.name,
+      description: r.description,
+      permissions: r.permissions,
+      isSystem: r.isSystem,
+    })),
+    users,
+    apiConnections,
+  };
+
+  const json = JSON.stringify(payload, null, 2);
+  const filename = `backup-${tenant?.slug || 'tenant'}-${new Date().toISOString().slice(0, 10)}.json`;
+
+  await prisma.backupLog.create({
+    data: {
+      tenantId,
+      filename,
+      type: 'EXPORT',
+      sizeBytes: Buffer.byteLength(json, 'utf8'),
+      createdBy: req.user!.email,
+    },
+  });
+
+  res.json({ filename, payload });
+});
+
+router.post('/restore', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const { filename, payload } = req.body as { filename?: string; payload?: any };
+
+  if (!payload || typeof payload !== 'object') {
+    res.status(400).json({ error: 'Archivo de backup inválido.' });
+    return;
+  }
+
+  if (payload.tenant?.name) {
+    await prisma.tenant.update({
+      where: { id: tenantId },
+      data: {
+        name: String(payload.tenant.name),
+        ruc: payload.tenant.ruc ?? '',
+        address: payload.tenant.address ?? '',
+        phone: payload.tenant.phone ?? '',
+        whatsapp: payload.tenant.whatsapp ?? '',
+        currency: payload.tenant.currency ?? 'USD',
+      },
+    });
+  }
+
+  if (payload.settings) {
+    await prisma.workspaceSettings.upsert({
+      where: { tenantId },
+      update: {
+        name: payload.settings.name ?? payload.tenant?.name ?? 'LOA Workspace',
+        tagline: payload.settings.tagline ?? '',
+        theme: payload.settings.theme ?? 'light',
+        accentColor: payload.settings.accentColor ?? '#2563EB',
+        pauseNotifications: Boolean(payload.settings.pauseNotifications),
+      },
+      create: {
+        tenantId,
+        name: payload.settings.name ?? 'LOA Workspace',
+        tagline: payload.settings.tagline ?? '',
+        theme: payload.settings.theme ?? 'light',
+        accentColor: payload.settings.accentColor ?? '#2563EB',
+      },
+    });
+  }
+
+  if (Array.isArray(payload.roles)) {
+    for (const r of payload.roles) {
+      if (!r?.name) continue;
+      await prisma.roleDefinition.upsert({
+        where: { tenantId_name: { tenantId, name: String(r.name) } },
+        update: {
+          description: String(r.description ?? ''),
+          permissions: Array.isArray(r.permissions) ? r.permissions : [],
+        },
+        create: {
+          tenantId,
+          name: String(r.name),
+          description: String(r.description ?? ''),
+          permissions: Array.isArray(r.permissions) ? r.permissions : [],
+          isSystem: Boolean(r.isSystem),
+        },
+      });
+    }
+  }
+
+  const sizeBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8');
+  await prisma.backupLog.create({
+    data: {
+      tenantId,
+      filename: filename || 'restore-manual.json',
+      type: 'RESTORE',
+      sizeBytes,
+      createdBy: req.user!.email,
+    },
+  });
+
+  res.json({ ok: true, message: 'Backup restaurado correctamente en este tenant.' });
+});
+
+export default router;

@@ -1,0 +1,700 @@
+import { useEffect, useState, useCallback, type FormEvent } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  LogOut,
+  Plus,
+  Search,
+  Loader2,
+  Pencil,
+  ArrowLeft,
+  Save,
+  ExternalLink,
+  FileCheck2,
+  CheckCircle2,
+  ListFilter,
+  Home,
+  MessageSquare,
+  Settings,
+  Building2,
+  Mail,
+  Wrench,
+} from 'lucide-react';
+import { useDesign } from '../context/DesignContext';
+import { apiRequest, getInitials } from '../lib/api';
+import type { InstallationActItem, ServiceItem, User } from '../types';
+import { CustomSelect } from '../components/CustomSelect';
+import { MobileCollapsibleCard } from '../components/MobileCollapsibleCard';
+import {
+  InstallationActForm,
+  createEmptyInstallationAct,
+} from '../components/InstallationActForm';
+import { InstallationActPreview } from '../components/InstallationActPreview';
+import { InAppDocumentViewer } from '../components/InAppDocumentViewer';
+
+const STATUS_STEPS = ['Pendiente', 'En Proceso', 'Completada'] as const;
+
+type TechTab = 'home' | 'acts' | 'messages' | 'settings';
+
+const NAV_ITEMS = [
+  { key: 'home', label: 'Inicio', icon: Home },
+  { key: 'acts', label: 'Actas', icon: FileCheck2 },
+  { key: 'messages', label: 'Mensajes', icon: MessageSquare },
+  { key: 'settings', label: 'Ajustes', icon: Settings },
+] as const;
+
+function StatusStepper({ status }: { status: string }) {
+  const stepIdx = status === 'Completada' ? 2 : status === 'En Proceso' ? 1 : 0;
+
+  return (
+    <div className="space-y-1.5 pt-1">
+      <div className="flex items-center">
+        {STATUS_STEPS.map((label, i) => {
+          const done = i <= stepIdx;
+          return (
+            <div key={label} className={`flex items-center ${i < STATUS_STEPS.length - 1 ? 'flex-1' : ''}`}>
+              <div
+                className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border-2 transition-colors ${
+                  done
+                    ? 'bg-[var(--loa-btn-bg)] border-[var(--loa-btn-bg)] text-[var(--loa-btn-text)]'
+                    : 'bg-[var(--loa-surface)] border-[var(--loa-border-strong)] text-transparent'
+                }`}
+              >
+                <CheckCircle2 size={11} strokeWidth={2.6} />
+              </div>
+              {i < STATUS_STEPS.length - 1 && (
+                <div
+                  className={`h-[2px] flex-1 mx-1 rounded-full ${
+                    i < stepIdx ? 'bg-[var(--loa-btn-bg)]' : 'bg-[var(--loa-border-strong)]/60'
+                  }`}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex items-center justify-between text-[10.5px] text-[var(--loa-text-muted)]">
+        {STATUS_STEPS.map((label, i) => (
+          <span key={label} className={i <= stepIdx ? 'font-medium text-[var(--loa-text)]' : ''}>
+            {label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function TechnicianPortalPage({
+  user,
+  onLogout,
+}: {
+  user: User;
+  onLogout: () => Promise<void>;
+}) {
+  const { showToast, getButtonClasses, getBadgeClasses } = useDesign();
+  const primaryBtn = getButtonClasses();
+
+  const [tab, setTab] = useState<TechTab>('home');
+  const [mode, setMode] = useState<'list' | 'form'>('list');
+  const [acts, setActs] = useState<InstallationActItem[]>([]);
+  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searching, setSearching] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('Todos');
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingCode, setEditingCode] = useState('');
+  const [viewingAct, setViewingAct] = useState<InstallationActItem | null>(null);
+  const [form, setForm] = useState<Omit<InstallationActItem, 'id'>>(createEmptyInstallationAct());
+  const [saving, setSaving] = useState(false);
+
+  const loadServices = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ services: ServiceItem[] }>('/services');
+      setServices(res.services || []);
+    } catch {
+      setServices([]);
+    }
+  }, []);
+
+  const fetchActs = useCallback(
+    async (q: string, st: string, initial = false) => {
+      if (initial) setLoading(true);
+      else setSearching(true);
+      try {
+        const params = new URLSearchParams();
+        if (q.trim()) params.set('q', q.trim());
+        if (st && st !== 'Todos') params.set('status', st);
+        const qs = params.toString() ? `?${params.toString()}` : '';
+        const res = await apiRequest<{ acts: InstallationActItem[] }>(`/installations${qs}`);
+        setActs(res.acts || []);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Error al cargar actas', 'error');
+      } finally {
+        setLoading(false);
+        setSearching(false);
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    fetchActs('', 'Todos', true);
+    loadServices();
+  }, [fetchActs, loadServices]);
+
+  useEffect(() => {
+    if (loading || mode !== 'list') return;
+    const t = setTimeout(() => {
+      fetchActs(search, statusFilter, false);
+    }, 280);
+    return () => clearTimeout(t);
+  }, [search, statusFilter, loading, mode, fetchActs]);
+
+  const openNewAct = () => {
+    setEditingId(null);
+    setEditingCode('');
+    setForm({
+      ...createEmptyInstallationAct(),
+      assignedTechId: user.id,
+      responsibleTechId: user.id,
+    });
+    setMode('form');
+  };
+
+  const openEditAct = (act: InstallationActItem) => {
+    setEditingId(act.id);
+    setEditingCode(act.code || '');
+    setForm({
+      ...createEmptyInstallationAct(),
+      ...act,
+      installDate: act.installDate ? String(act.installDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      assignedTechId: act.assignedTechId || user.id,
+      responsibleTechId: act.responsibleTechId || user.id,
+      serviceId: act.serviceId || '',
+      equipments: Array.isArray(act.equipments) ? act.equipments : [],
+      materials: Array.isArray(act.materials) ? act.materials : [],
+      evidences: Array.isArray(act.evidences) ? act.evidences : [],
+      saveAsNewClient: false,
+    });
+    setMode('form');
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!form.clientName.trim()) {
+      showToast('Ingresa el nombre del cliente.', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editingId) {
+        await apiRequest(`/installations/${editingId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(form),
+        });
+        showToast('Acta actualizada', 'success');
+      } else {
+        await apiRequest('/installations', {
+          method: 'POST',
+          body: JSON.stringify(form),
+        });
+        showToast('Acta registrada', 'success');
+      }
+      setMode('list');
+      setTab('acts');
+      await fetchActs(search, statusFilter, false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al guardar el acta', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const statusTone = (status: string): 'mint' | 'peach' | 'accent' | 'neutral' => {
+    if (status === 'Completada') return 'mint';
+    if (status === 'En Proceso') return 'accent';
+    if (status === 'Pendiente' || status === 'Observada') return 'peach';
+    return 'neutral';
+  };
+
+  const inProgressCount = acts.filter((a) => a.finalStatus === 'En Proceso').length;
+  const completedCount = acts.filter((a) => a.finalStatus === 'Completada').length;
+  const currentAct = acts.find((a) => a.finalStatus === 'En Proceso') || acts[0] || null;
+
+  return (
+    <div className="min-h-[100dvh] w-full flex flex-col bg-[var(--loa-bg)] text-[var(--loa-text)]">
+      <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-28 md:pb-12 space-y-5">
+        {/* Greeting Header (solo en Inicio para usar altura completa en las demás pestañas) */}
+        {tab === 'home' && mode === 'list' && (
+          <header className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 loa-avatar bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] flex items-center justify-center font-semibold text-[14px] shrink-0 overflow-hidden">
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
+                ) : (
+                  getInitials(user.name) || 'TC'
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-[12px] text-[var(--loa-text-muted)] leading-tight">Hola,</p>
+                <h1 className="text-[15.5px] font-semibold tracking-tight truncate leading-snug">
+                  {user.name}
+                </h1>
+                <p className="text-[11.5px] text-[var(--loa-text-muted)] truncate">
+                  Técnico · {user.tenant?.name || 'Campo'}
+                </p>
+              </div>
+            </div>
+          </header>
+        )}
+
+        {/* Desktop Pill Tabs */}
+        {mode === 'list' && (
+          <div className="hidden md:inline-flex items-center gap-1 p-1 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)]">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`relative inline-flex items-center gap-2 px-4 h-9 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
+                    active ? 'text-[var(--loa-btn-text)]' : 'text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="tech-desk-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 rounded-full bg-[var(--loa-btn-bg)]"
+                    />
+                  )}
+                  <Icon size={15} className="relative z-10" />
+                  <span className="relative z-10">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {mode === 'form' ? (
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setMode('list')}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium cursor-pointer"
+              >
+                <ArrowLeft size={15} />
+                Volver
+              </button>
+              {editingCode && (
+                <span className="px-3.5 py-1.5 rounded-full bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] text-[12px] font-mono font-semibold">
+                  {editingCode}
+                </span>
+              )}
+            </div>
+
+            <InstallationActForm value={form} onChange={setForm} services={services} users={[user]} />
+
+            <div className="lg:sticky lg:bottom-3 p-3.5 loa-card flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMode('list')}
+                className="w-full sm:w-auto h-10 px-5 rounded-full border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text-secondary)] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className={`w-full sm:w-auto justify-center ${primaryBtn.className}`}
+                style={primaryBtn.style}
+              >
+                {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                {editingId ? 'Guardar cambios' : 'Registrar acta'}
+              </button>
+            </div>
+          </form>
+        ) : tab === 'home' ? (
+          <div className="space-y-5">
+            {/* Hero Card */}
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-[24px] p-5 sm:p-6 bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] shadow-[var(--loa-shadow-popover)] space-y-5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-[12px] opacity-75">Total de Actas</p>
+                  <div className="text-[36px] font-bold tracking-tight tabular-nums leading-none">
+                    {acts.length}
+                  </div>
+                  <p className="text-[12px] opacity-75 pt-1">
+                    {inProgressCount} en proceso · {completedCount} completada{completedCount === 1 ? '' : 's'}
+                  </p>
+                </div>
+
+                <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--loa-surface)] text-[var(--loa-text)] shrink-0">
+                  {user.tenant?.name || 'Campo'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={openNewAct}
+                  className="h-11 rounded-full bg-[var(--loa-surface)] text-[var(--loa-text)] text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer transition-opacity"
+                >
+                  <Plus size={15} />
+                  Nueva acta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('En Proceso');
+                    setTab('acts');
+                  }}
+                  className="h-11 rounded-full bg-[var(--loa-surface)] text-[var(--loa-text)] text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer transition-opacity"
+                >
+                  <ListFilter size={15} />
+                  En proceso
+                </button>
+              </div>
+            </motion.div>
+
+            {/* Acta destacada con progreso 3 pasos */}
+            {!loading && currentAct && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[14.5px] font-semibold">En seguimiento</h2>
+                  <button
+                    type="button"
+                    onClick={() => setTab('acts')}
+                    className="text-[12.5px] font-medium text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)] cursor-pointer"
+                  >
+                    Ver todas
+                  </button>
+                </div>
+                <div className="loa-card p-5 space-y-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] text-[var(--loa-text-muted)] block">Código de Acta</span>
+                      <p className="font-mono text-[14px] font-semibold">{currentAct.code}</p>
+                      <p className="text-[13.5px] font-medium mt-0.5 truncate">{currentAct.clientName}</p>
+                      <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
+                        {currentAct.installAddress || 'Sin dirección'}
+                      </p>
+                    </div>
+                    <span className={getBadgeClasses(statusTone(currentAct.finalStatus))}>
+                      {currentAct.finalStatus}
+                    </span>
+                  </div>
+
+                  <StatusStepper status={currentAct.finalStatus} />
+
+                  <div className="pt-2 border-t border-[var(--loa-border)] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setViewingAct(currentAct)}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text-secondary)] cursor-pointer"
+                    >
+                      <ExternalLink size={13} />
+                      Ver acta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditAct(currentAct)}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] text-[12.5px] font-medium cursor-pointer"
+                    >
+                      <Pencil size={13} />
+                      Editar acta
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : tab === 'acts' ? (
+          <div className="space-y-4">
+            {/* Pill Search + Filter + Nueva acta */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <Search
+                  size={16}
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)] pointer-events-none"
+                />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Buscar acta por código, cliente o dirección..."
+                  className="w-full h-11 pl-10 pr-10 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none text-[13.5px] transition-colors"
+                />
+                {searching && (
+                  <Loader2
+                    size={15}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 animate-spin text-[var(--loa-text-muted)]"
+                  />
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                <div className="flex-1 min-w-0 sm:w-[175px]">
+                  <CustomSelect
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    styleOverride="pill"
+                    searchPlaceholder="Buscar estado..."
+                    options={[
+                      { value: 'Todos', label: 'Todos los estados' },
+                      { value: 'En Proceso', label: 'En Proceso' },
+                      { value: 'Completada', label: 'Completada' },
+                      { value: 'Pendiente', label: 'Pendiente' },
+                      { value: 'Observada', label: 'Observada' },
+                      { value: 'Cancelada', label: 'Cancelada' },
+                    ]}
+                  />
+                </div>
+                <button
+                  onClick={openNewAct}
+                  className={`shrink-0 whitespace-nowrap ${primaryBtn.className}`}
+                  style={primaryBtn.style}
+                >
+                  <Plus size={15} />
+                  Nueva acta
+                </button>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="loa-card py-16 flex items-center justify-center">
+                <Loader2 size={24} className="animate-spin text-[var(--loa-text-muted)]" />
+              </div>
+            ) : acts.length === 0 ? (
+              <div className="loa-card py-14 px-6 flex flex-col items-center text-center gap-3">
+                <FileCheck2 size={24} className="text-[var(--loa-text-muted)]" />
+                <p className="text-[14px] font-medium">Sin actas para mostrar</p>
+                <button onClick={openNewAct} className={primaryBtn.className} style={primaryBtn.style}>
+                  <Plus size={15} />
+                  Registrar primera acta
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 md:gap-3">
+                {acts.map((act) => (
+                  <div key={act.id} className="md:hidden">
+                    <MobileCollapsibleCard
+                      header={
+                        <div className="min-w-0 space-y-1">
+                          <span className="inline-block text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-[var(--loa-surface-muted)] text-[var(--loa-text-secondary)]">
+                            {act.code}
+                          </span>
+                          <div className="text-[13.5px] font-semibold leading-snug break-words">
+                            {act.clientName}
+                          </div>
+                          <p className="text-[12px] text-[var(--loa-text-muted)]">
+                            {act.installAddress || 'Sin dirección'} {act.district ? `· ${act.district}` : ''}
+                          </p>
+                        </div>
+                      }
+                      badge={<span className={getBadgeClasses(statusTone(act.finalStatus))}>{act.finalStatus}</span>}
+                    >
+                      <StatusStepper status={act.finalStatus} />
+                      <div className="grid grid-cols-2 gap-2 text-[12px]">
+                        <div>
+                          <span className="text-[var(--loa-text-muted)] block">Tipo</span>
+                          <span className="font-medium">{act.actType}</span>
+                        </div>
+                        <div>
+                          <span className="text-[var(--loa-text-muted)] block">Fecha</span>
+                          <span className="font-medium">
+                            {act.installDate ? String(act.installDate).slice(0, 10) : '—'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="pt-2 border-t border-[var(--loa-border)] flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setViewingAct(act)}
+                          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border border-[var(--loa-border)] bg-[var(--loa-surface)] text-[12px] font-medium text-[var(--loa-text-secondary)] cursor-pointer"
+                        >
+                          <ExternalLink size={13} />
+                          Ver acta
+                        </button>
+                        <button
+                          onClick={() => openEditAct(act)}
+                          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] text-[12px] font-medium cursor-pointer"
+                        >
+                          <Pencil size={13} />
+                          Editar
+                        </button>
+                      </div>
+                    </MobileCollapsibleCard>
+                  </div>
+                ))}
+
+                {acts.map((act) => (
+                  <div key={`desk-${act.id}`} className="hidden md:flex loa-card p-4 flex-col gap-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="inline-block text-[11px] font-mono px-2 py-0.5 rounded-full bg-[var(--loa-surface-muted)] text-[var(--loa-text-secondary)]">
+                          {act.code}
+                        </span>
+                        <h4 className="text-[14.5px] font-semibold mt-1 truncate">{act.clientName}</h4>
+                        <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
+                          {act.installAddress || 'Sin dirección'} {act.district ? `· ${act.district}` : ''}
+                        </p>
+                      </div>
+                      <span className={getBadgeClasses(statusTone(act.finalStatus))}>{act.finalStatus}</span>
+                    </div>
+                    <StatusStepper status={act.finalStatus} />
+                    <div className="pt-2 mt-auto border-t border-[var(--loa-border)] flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setViewingAct(act)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text-secondary)] cursor-pointer"
+                      >
+                        <ExternalLink size={13} />
+                        Ver acta
+                      </button>
+                      <button
+                        onClick={() => openEditAct(act)}
+                        className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] text-[12px] font-medium cursor-pointer"
+                      >
+                        <Pencil size={13} />
+                        Editar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : tab === 'messages' ? (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="loa-card py-20 px-6 flex flex-col items-center text-center gap-3"
+          >
+            <div className="w-14 h-14 rounded-2xl bg-[var(--loa-surface-muted)] flex items-center justify-center text-[var(--loa-text-secondary)]">
+              <MessageSquare size={24} />
+            </div>
+            <h2 className="text-[18px] font-semibold">Próximamente</h2>
+            <p className="text-[13.5px] text-[var(--loa-text-muted)] max-w-xs">
+              Aquí podrás recibir mensajes y notificaciones de soporte directamente en tiempo real.
+            </p>
+          </motion.div>
+        ) : (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="space-y-4"
+          >
+            <div className="loa-card p-5 space-y-4">
+              <div className="flex items-center gap-3.5">
+                <div className="w-14 h-14 loa-avatar bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] flex items-center justify-center font-semibold text-[18px] shrink-0 overflow-hidden">
+                  {user.avatarUrl ? (
+                    <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
+                  ) : (
+                    getInitials(user.name) || 'TC'
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-[16px] font-semibold truncate">{user.name}</h2>
+                  <p className="text-[12.5px] text-[var(--loa-text-muted)] flex items-center gap-1.5 mt-0.5">
+                    <Wrench size={13} />
+                    Rol: Técnico
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--loa-border)] space-y-2.5 text-[13px]">
+                <div className="flex items-center gap-2.5 text-[var(--loa-text-secondary)]">
+                  <Mail size={15} className="text-[var(--loa-text-muted)] shrink-0" />
+                  <span className="truncate">{user.email}</span>
+                </div>
+                <div className="flex items-center gap-2.5 text-[var(--loa-text-secondary)]">
+                  <Building2 size={15} className="text-[var(--loa-text-muted)] shrink-0" />
+                  <span className="truncate">{user.tenant?.name || 'Empresa'}</span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-full h-12 rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 font-medium text-[14px] inline-flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer transition-opacity"
+            >
+              <LogOut size={17} />
+              Cerrar sesión
+            </button>
+          </motion.div>
+        )}
+      </div>
+
+      {/* Floating Pill Bottom Navbar (móvil) */}
+      {mode === 'list' && (
+        <div className="md:hidden fixed bottom-4 left-4 right-4 z-30 flex justify-center pointer-events-none">
+          <nav className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full bg-[var(--loa-surface)]/95 backdrop-blur-xl border border-[var(--loa-border)] shadow-[var(--loa-shadow-popover)]">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`relative h-11 rounded-full inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    active
+                      ? 'px-4 text-[var(--loa-btn-text)]'
+                      : 'w-11 text-[var(--loa-text-muted)] hover:text-[var(--loa-text)]'
+                  }`}
+                  aria-label={item.label}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="tech-float-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 rounded-full bg-[var(--loa-btn-bg)]"
+                    />
+                  )}
+                  <Icon size={18} strokeWidth={active ? 2 : 1.75} className="relative z-10 shrink-0" />
+                  {active && <span className="relative z-10 text-[12.5px] font-medium">{item.label}</span>}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+      {/* Visor de acta dentro del apartado */}
+      <AnimatePresence>
+        {viewingAct && (
+          <InAppDocumentViewer
+            title={viewingAct.code || 'Acta de Instalación'}
+            subtitle={viewingAct.clientName}
+            publicPath={`/p/acta/${viewingAct.id}`}
+            onClose={() => setViewingAct(null)}
+            extraAction={
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingAct;
+                  setViewingAct(null);
+                  openEditAct(target);
+                }}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] cursor-pointer"
+              >
+                <Pencil size={13} />
+                <span className="hidden sm:inline">Editar</span>
+              </button>
+            }
+          >
+            <InstallationActPreview act={viewingAct} tenant={user.tenant} />
+          </InAppDocumentViewer>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

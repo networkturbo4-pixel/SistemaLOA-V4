@@ -1,0 +1,307 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  MEMBER
+}
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  slug        String   @unique
+  logoUrl     String?
+  logoDarkUrl String?
+  faviconUrl  String?
+  ruc         String   @default("")
+  address   String   @default("")
+  phone     String   @default("")
+  whatsapp  String   @default("")
+  currency  String   @default("USD")
+  planName  String   @default("Plan Básico")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users            User[]
+  settings         WorkspaceSettings?
+  roles            RoleDefinition[]
+  apiConnections   ApiConnection[]
+  backups          BackupLog[]
+  services         Service[]
+  clients          Client[]
+  installationActs InstallationAct[]
+  receipts         Receipt[]
+}
+
+model WorkspaceSettings {
+  id                 String   @id @default(cuid())
+  tenantId           String   @unique
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name               String   @default("LOA Workspace")
+  tagline            String   @default("Sistema operativo empresarial")
+  planName           String   @default("Plan Básico")
+  theme              String   @default("light") // light | dark | system
+  accentColor        String   @default("#2563EB")
+  designConfig       Json     @default("{}")
+  receiptConfig      Json     @default("{}")
+  contractConfig     Json     @default("{}")
+  pauseNotifications Boolean  @default(false)
+  updatedAt          DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+model RoleDefinition {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  description String   @default("")
+  permissions Json     @default("[]")
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users User[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model User {
+  id           String          @id @default(cuid())
+  tenantId     String
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name         String
+  email        String
+  passwordHash String
+  role         Role            @default(MEMBER)
+  roleId       String?
+  roleDef      RoleDefinition? @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  title        String          @default("Miembro del equipo")
+  avatarUrl    String?
+  isAway       Boolean         @default(false)
+  isActive     Boolean         @default(true)
+
+  // Sección 1: Información Personal & Contacto
+  documentId       String @default("")
+  branch           String @default("")
+  phone            String @default("")
+  emergencyContact String @default("")
+
+  // Sección 2: Cargo, Remuneración & Horario
+  baseSalary   Decimal @default(0) @db.Decimal(12, 2)
+  monthlyBonus Decimal @default(0) @db.Decimal(12, 2)
+  bonusReason  String  @default("")
+  workMode     String  @default("Oficina (Huella Dactilar)")
+  checkInTime  String  @default("08:00")
+  checkOutTime String  @default("17:00")
+  shiftLabel   String  @default("08:00 - 17:00")
+  workDays     Json    @default("[\"LUN\",\"MAR\",\"MIE\",\"JUE\",\"VIE\"]")
+
+  // Sección 3: Expediente Laboral, Régimen de Pensión & Planilla
+  contractType    String    @default("Plazo Fijo (Renovable)")
+  hireDate        DateTime?
+  contractEndDate DateTime?
+  pensionRegime   String    @default("AFP Integra - Comisión Mixta (11.37%)")
+  vacationDays    Int       @default(0)
+  accountStatus   String    @default("Activo / En funciones (Habilitado para turnos y asistencias)")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  assignedActs    InstallationAct[] @relation("AssignedTech")
+  responsibleActs InstallationAct[] @relation("ResponsibleTech")
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+}
+
+model ApiConnection {
+  id          String    @id @default(cuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  provider    String
+  baseUrl     String    @default("")
+  apiKey      String    @default("")
+  isActive    Boolean   @default(true)
+  lastCheckAt DateTime?
+  lastStatus  String    @default("Sin probar")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([tenantId])
+}
+
+model BackupLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  filename  String
+  type      String   @default("EXPORT") // EXPORT | RESTORE
+  sizeBytes Int      @default(0)
+  createdBy String   @default("Sistema")
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
+}
+
+model Service {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category      String   @default("Internet Fibra")
+  status        String   @default("Activo") // Activo | Inactivo | Pausado
+  name          String
+  internalCode  String
+  description   String   @default("")
+  price         Decimal  @default(0) @db.Decimal(12, 2)
+  currency      String   @default("PEN") // PEN | USD | EUR
+  billingCycle  String   @default("Mensual") // Mensual | Trimestral | Semestral | Anual | Único
+  downloadSpeed Int      @default(0)
+  uploadSpeed   Int      @default(0)
+  features      Json     @default("[]")
+  isFeatured    Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  clients          Client[]
+  installationActs InstallationAct[]
+
+  @@unique([tenantId, internalCode])
+  @@index([tenantId])
+}
+
+model Client {
+  id                   String    @id @default(cuid())
+  tenantId             String
+  tenant               Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  clientType           String    @default("Persona Natural") // Persona Natural | Empresa
+  status               String    @default("Activo") // Activo | Prospecto | Suspendido | Inactivo
+  name                 String
+  docType              String    @default("DNI") // DNI | RUC | CE | Pasaporte
+  docNumber            String    @default("")
+  email                String    @default("")
+  phonePrimary         String    @default("")
+  phoneSecondary       String    @default("")
+  city                 String    @default("")
+  neighborhood         String    @default("")
+  address              String    @default("")
+  reference            String    @default("")
+  serviceId            String?
+  service              Service?  @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  autoReceiptEnabled   Boolean   @default(false)
+  autoReceiptIssueDate DateTime?
+  autoReceiptDueDays   Int       @default(10)
+  contractStyle        String    @default("minimal")
+  contractData         Json      @default("{}")
+  receiptStyle         String    @default("minimal")
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  installationActs InstallationAct[]
+  receipts         Receipt[]
+
+  @@index([tenantId])
+}
+
+model Receipt {
+  id           String    @id @default(cuid())
+  tenantId     String
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  clientId     String
+  client       Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  code         String
+  period       String    @default("")
+  serviceName  String    @default("")
+  amount       Decimal   @default(0) @db.Decimal(12, 2)
+  currency     String    @default("PEN")
+  billingCycle String    @default("Mensual")
+  issueDate    DateTime  @default(now())
+  dueDate      DateTime?
+  status       String    @default("Emitido") // Emitido | Pagado | Vencido | Anulado
+  notes        String    @default("")
+  createdAt    DateTime  @default(now())
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@index([clientId])
+}
+
+model InstallationAct {
+  id                String    @id @default(cuid())
+  tenantId          String
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code              String
+  clientId          String?
+  client            Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  assignedTechId    String?
+  assignedTech      User?     @relation("AssignedTech", fields: [assignedTechId], references: [id], onDelete: SetNull)
+  responsibleTechId String?
+  responsibleTech   User?     @relation("ResponsibleTech", fields: [responsibleTechId], references: [id], onDelete: SetNull)
+  serviceId         String?
+  service           Service?  @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  // 01 Datos del cliente
+  clientName      String @default("")
+  clientDoc       String @default("")
+  qrLabel         String @default("")
+  installAddress  String @default("")
+  district        String @default("")
+  reference       String @default("")
+  whatsappPrimary String @default("")
+  phoneAlt        String @default("")
+  gpsCoords       String @default("")
+
+  // 02 Planta externa
+  nodeCluster       String @default("")
+  napBox            String @default("")
+  port              String @default("")
+  powerDbm          String @default("")
+  spliceAttenuation String @default("")
+  dropMeters        String @default("")
+  sealLabel         String @default("")
+
+  // 03 Detalles del servicio
+  installDate  DateTime?
+  startTime    String    @default("")
+  endTime      String    @default("")
+  actType      String    @default("Instalación") // Instalación | Migración | Soporte | Retiro | Reconexión
+  finalStatus  String    @default("En Proceso") // En Proceso | Completada | Pendiente | Observada | Cancelada
+  wifiSsid     String    @default("")
+  wifiPassword String    @default("")
+  speedDl      String    @default("")
+  speedUl      String    @default("")
+  tvCount      Int       @default(0)
+  splitters    String    @default("")
+  signalLow    String    @default("")
+  vlanPppoe    String    @default("")
+
+  // 04 Equipos y 05 Materiales
+  equipments Json @default("[]")
+  materials  Json @default("[]")
+
+  // 06 Evidencias y observaciones
+  evidences Json   @default("[]")
+  notes     String @default("")
+
+  // 07 Firmas digitales
+  clientSignature  String @default("")
+  clientSignerName String @default("")
+  techSignature    String @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}

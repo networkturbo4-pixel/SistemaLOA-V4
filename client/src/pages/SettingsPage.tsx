@@ -1,0 +1,2384 @@
+import { useState, useEffect, useCallback, type FormEvent, type ChangeEvent } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Building2,
+  Palette,
+  Users,
+  ShieldCheck,
+  Plug,
+  DatabaseBackup,
+  Upload,
+  Trash2,
+  Save,
+  Plus,
+  Download,
+  RefreshCw,
+  X,
+  Activity,
+  RotateCcw,
+  Bell,
+  Layers,
+  Sun,
+  Moon,
+  Search,
+  Loader2,
+  Pencil,
+  CreditCard,
+} from 'lucide-react';
+import type {
+  ApiConnection,
+  BackupLog,
+  ButtonStyleId,
+  CalendarStyleId,
+  ModalPositionId,
+  ModalStyleId,
+  PaymentMethod,
+  PermissionItem,
+  RoleDefinition,
+  SelectStyleId,
+  SidebarStyleId,
+  TableStyleId,
+  TenantInfo,
+  ThemeSwitcherStyleId,
+  ToastPositionId,
+  ToastStyleId,
+  User,
+  WorkspaceSettings,
+} from '../types';
+import { apiRequest, getInitials } from '../lib/api';
+import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
+import { useDesign } from '../context/DesignContext';
+import {
+  ChatStyleCardsGrid,
+  GlobalCalendarPreview,
+  ResponsiveTablePreview,
+} from '../components/DesignPreviews';
+import { ColorPicker } from '../components/ColorPicker';
+import { ThemeSwitcher } from '../components/ThemeSwitcher';
+import { UserFormModal } from '../components/UserFormModal';
+import { CustomSelect } from '../components/CustomSelect';
+import { RoleFormModal } from '../components/RoleFormModal';
+import { GlobalCheckbox } from '../components/GlobalCheckbox';
+
+type SettingsTab = 'company' | 'branding' | 'users' | 'roles' | 'api' | 'backup';
+
+const CURRENCIES = [
+  { code: 'USD', label: 'USD — Dólar estadounidense ($)' },
+  { code: 'PEN', label: 'PEN — Sol peruano (S/)' },
+  { code: 'EUR', label: 'EUR — Euro (€)' },
+  { code: 'MXN', label: 'MXN — Peso mexicano ($)' },
+  { code: 'COP', label: 'COP — Peso colombiano ($)' },
+  { code: 'CLP', label: 'CLP — Peso chileno ($)' },
+  { code: 'ARS', label: 'ARS — Peso argentino ($)' },
+  { code: 'BRL', label: 'BRL — Real brasileño (R$)' },
+];
+
+const FONTS = ['Inter', 'Plus Jakarta Sans', 'DM Sans', 'Manrope', 'Space Grotesk'];
+const FONT_SIZES = [
+  { value: 13, label: '13px · Compacto' },
+  { value: 14, label: '14px · Estándar' },
+  { value: 15, label: '15px · Cómodo' },
+  { value: 16, label: '16px · Amplio' },
+];
+
+const BUTTON_STYLES: { id: ButtonStyleId; label: string }[] = [
+  { id: 'solid', label: 'Sólido' },
+  { id: 'soft', label: 'Suave' },
+  { id: 'outline', label: 'Borde fino' },
+  { id: 'ghost', label: 'Ghost' },
+  { id: 'pill', label: 'Cápsula' },
+  { id: 'elevated', label: 'Elevado' },
+];
+
+const MODAL_STYLES: { id: ModalStyleId; label: string }[] = [
+  { id: 'minimal', label: 'Minimalista' },
+  { id: 'glass', label: 'Glass' },
+  { id: 'bordered', label: 'Borde fuerte' },
+  { id: 'centered-icon', label: 'Ícono centrado' },
+  { id: 'split', label: 'Footer dividido' },
+  { id: 'dark-card', label: 'Oscuro' },
+];
+
+const MODAL_POSITIONS: { id: ModalPositionId; label: string }[] = [
+  { id: 'center', label: 'Centro' },
+  { id: 'top', label: 'Superior' },
+  { id: 'bottom', label: 'Inferior' },
+];
+
+const TOAST_STYLES: { id: ToastStyleId; label: string }[] = [
+  { id: 'minimal', label: 'Minimal' },
+  { id: 'pill', label: 'Cápsula' },
+  { id: 'glass', label: 'Glass' },
+  { id: 'accent-bar', label: 'Barra lateral' },
+  { id: 'dark-solid', label: 'Oscuro sólido' },
+  { id: 'soft-card', label: 'Suave acento' },
+];
+
+const TOAST_POSITIONS: { id: ToastPositionId; label: string }[] = [
+  { id: 'top-left', label: 'Arriba izq.' },
+  { id: 'top-center', label: 'Arriba centro' },
+  { id: 'top-right', label: 'Arriba der.' },
+  { id: 'bottom-left', label: 'Abajo izq.' },
+  { id: 'bottom-center', label: 'Abajo centro' },
+  { id: 'bottom-right', label: 'Abajo der.' },
+];
+
+const TABLE_STYLES: { id: TableStyleId; label: string }[] = [
+  { id: 'sleek', label: 'Sleek' },
+  { id: 'striped', label: 'Alternada' },
+  { id: 'bordered', label: 'Bordeada' },
+  { id: 'floating', label: 'Filas flotantes' },
+  { id: 'compact', label: 'Compacta' },
+  { id: 'cards', label: 'Tarjetas' },
+];
+
+const CALENDAR_STYLES: { id: CalendarStyleId; label: string }[] = [
+  { id: 'minimal', label: 'Minimalista' },
+  { id: 'pill', label: 'Cápsula' },
+  { id: 'grid-border', label: 'Cuadrícula' },
+  { id: 'dark-header', label: 'Header oscuro' },
+  { id: 'soft-accent', label: 'Acento suave' },
+  { id: 'compact', label: 'Compacto' },
+];
+
+const SIDEBAR_STYLES: { id: SidebarStyleId; label: string }[] = [
+  { id: 'floating', label: 'Flotante' },
+  { id: 'classic', label: 'Clásico' },
+  { id: 'compact', label: 'Compacto' },
+  { id: 'bordered', label: 'Bordeado' },
+  { id: 'tinted', label: 'Tinte suave' },
+  { id: 'minimal', label: 'Minimal' },
+];
+
+const SELECT_STYLES: { id: SelectStyleId; label: string }[] = [
+  { id: 'sleek', label: 'Sleek' },
+  { id: 'filled', label: 'Suave relleno' },
+  { id: 'pill', label: 'Cápsula' },
+  { id: 'minimal', label: 'Minimal línea' },
+];
+
+const SWITCHER_STYLES: { id: ThemeSwitcherStyleId; label: string }[] = [
+  { id: 'segmented', label: 'Segmentado' },
+  { id: 'icons', label: 'Solo íconos' },
+  { id: 'toggle', label: 'Toggle deslizante' },
+  { id: 'dropdown', label: 'Desplegable' },
+];
+
+interface SettingsPageProps {
+  settings: WorkspaceSettings | null;
+  onSave: (patch: Partial<WorkspaceSettings>) => Promise<void>;
+}
+
+export function SettingsPage({ settings, onSave }: SettingsPageProps) {
+  const { theme, setTheme } = useTheme();
+  const { user: currentUser, dbStatus, checkHealth, refreshUser, hasPermission } = useAuth();
+  const canCompany = hasPermission('config.empresa');
+  const canBranding = hasPermission('config.personalizacion');
+  const canUsers = hasPermission('usuarios.ver');
+  const canCreateUser = hasPermission('usuarios.crear');
+  const canEditUser = hasPermission('usuarios.editar');
+  const canDeleteUser = hasPermission('usuarios.eliminar');
+  const canRoles = hasPermission('roles.gestionar');
+  const canApi = hasPermission('api.gestionar');
+  const canBackups = hasPermission('backups.gestionar');
+  const {
+    design,
+    activePalette,
+    setDesign,
+    setPaletteColor,
+    resetDesign,
+    showToast,
+    confirmAction,
+    getButtonClasses,
+    getBadgeClasses,
+    getCardGridClass,
+  } = useDesign();
+
+  const [tab, setTab] = useState<SettingsTab>('company');
+  const [loadingData, setLoadingData] = useState(true);
+
+  // Company / Tenant state
+  const [tenant, setTenant] = useState<TenantInfo | null>(null);
+  const [compName, setCompName] = useState('');
+  const [compLogo, setCompLogo] = useState<string | null>(null);
+  const [compLogoDark, setCompLogoDark] = useState<string | null>(null);
+  const [compFavicon, setCompFavicon] = useState<string | null>(null);
+  const [draggingSlot, setDraggingSlot] = useState<'light' | 'dark' | 'favicon' | null>(null);
+  const [compRuc, setCompRuc] = useState('');
+  const [compAddress, setCompAddress] = useState('');
+  const [compPhone, setCompPhone] = useState('');
+  const [compWhatsapp, setCompWhatsapp] = useState('');
+  const [compCurrency, setCompCurrency] = useState('USD');
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  const [savingCompany, setSavingCompany] = useState(false);
+
+  // Branding state
+  const [tagline, setTagline] = useState('');
+  const [savingBranding, setSavingBranding] = useState(false);
+
+  // Users state
+  const [users, setUsers] = useState<User[]>([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [userModal, setUserModal] = useState(false);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+
+  // Roles RBAC state
+  const [roles, setRoles] = useState<RoleDefinition[]>([]);
+  const [catalog, setCatalog] = useState<PermissionItem[]>([]);
+  const [roleModal, setRoleModal] = useState(false);
+  const [editingRole, setEditingRole] = useState<RoleDefinition | null>(null);
+
+  // API connections state
+  const [connections, setConnections] = useState<ApiConnection[]>([]);
+  const [apiModal, setApiModal] = useState(false);
+  const [cName, setCName] = useState('');
+  const [cProvider, setCProvider] = useState('WhatsApp API');
+  const [cUrl, setCUrl] = useState('');
+  const [cKey, setCKey] = useState('');
+
+  // Backup & updates state
+  const [version, setVersion] = useState('4.0.0');
+  const [backupLogs, setBackupLogs] = useState<BackupLog[]>([]);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<{
+    repo: string;
+    branch: string;
+    localCommit: string | null;
+    remoteCommit?: string | null;
+    remoteMessage?: string;
+    remoteDate?: string | null;
+    updateAvailable?: boolean;
+    compareUrl?: string;
+    checkedAt?: string;
+  } | null>(null);
+
+  const loadSettingsData = useCallback(async () => {
+    try {
+      const [setRes, usrRes, roleRes, apiRes, bkpRes] = await Promise.all([
+        canCompany || canBranding || hasPermission('config.ver')
+          ? apiRequest<{ settings: WorkspaceSettings; tenant: TenantInfo }>('/settings')
+          : Promise.resolve(null),
+        canUsers ? apiRequest<{ users: User[] }>('/users') : Promise.resolve(null),
+        canRoles || canUsers || canCreateUser
+          ? apiRequest<{ roles: RoleDefinition[]; catalog: PermissionItem[] }>('/roles')
+          : Promise.resolve(null),
+        canApi ? apiRequest<{ connections: ApiConnection[] }>('/connections') : Promise.resolve(null),
+        canBackups
+          ? apiRequest<{
+              version: string;
+              repo?: string;
+              branch?: string;
+              localCommit?: string | null;
+              logs: BackupLog[];
+            }>('/backups')
+          : Promise.resolve(null),
+      ]);
+
+      if (setRes) {
+        setTenant(setRes.tenant);
+        setCompName(setRes.tenant?.name || '');
+        setCompLogo(setRes.tenant?.logoUrl || null);
+        setCompLogoDark(setRes.tenant?.logoDarkUrl || null);
+        setCompFavicon(setRes.tenant?.faviconUrl || null);
+        setCompRuc(setRes.tenant?.ruc || '');
+        setCompAddress(setRes.tenant?.address || '');
+        setCompPhone(setRes.tenant?.phone || '');
+        setCompWhatsapp(setRes.tenant?.whatsapp || '');
+        setCompCurrency(setRes.tenant?.currency || 'USD');
+        const savedPm = setRes.settings?.receiptConfig?.paymentMethods;
+        setPaymentMethods(Array.isArray(savedPm) ? savedPm : []);
+        setTagline(setRes.settings?.tagline || '');
+      }
+      if (usrRes) setUsers(usrRes.users);
+      if (roleRes) {
+        setRoles(roleRes.roles);
+        setCatalog(roleRes.catalog);
+      }
+      if (apiRes) setConnections(apiRes.connections);
+      if (bkpRes) {
+        setVersion(bkpRes.version);
+        setBackupLogs(bkpRes.logs);
+        setUpdateInfo((prev) => ({
+          ...prev,
+          repo: bkpRes.repo || 'networkturbo4-pixel/SistemaLOA-V4',
+          branch: bkpRes.branch || 'main',
+          localCommit: bkpRes.localCommit ?? null,
+        }));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error cargando configuración', 'error');
+    } finally {
+      setLoadingData(false);
+    }
+  }, [canCompany, canBranding, canUsers, canCreateUser, canRoles, canApi, canBackups]);
+
+  useEffect(() => {
+    setLoadingData(true);
+    loadSettingsData();
+  }, [loadSettingsData, currentUser?.tenantId]);
+
+  // Búsqueda AJAX de usuarios con debounce contra PostgreSQL (aislada por tenant)
+  useEffect(() => {
+    if (tab !== 'users' || loadingData) return;
+    const timer = setTimeout(async () => {
+      setSearchingUsers(true);
+      try {
+        const qs = userSearch.trim() ? `?q=${encodeURIComponent(userSearch.trim())}` : '';
+        const res = await apiRequest<{ users: User[] }>(`/users${qs}`);
+        setUsers(res.users);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Error buscando usuarios', 'error');
+      } finally {
+        setSearchingUsers(false);
+      }
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [userSearch, tab, currentUser?.tenantId, loadingData]);
+
+  // Keep tagline synced when parent updates settings
+  useEffect(() => {
+    if (settings?.tagline) setTagline(settings.tagline);
+  }, [settings?.tagline]);
+
+  const processImageFile = (file: File | undefined, slot: 'light' | 'dark' | 'favicon') => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Selecciona un archivo de imagen válido', 'warning');
+      return;
+    }
+    if (file.size > 1.5 * 1024 * 1024) {
+      showToast('La imagen debe pesar menos de 1.5 MB', 'warning');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      if (slot === 'light') setCompLogo(dataUrl);
+      else if (slot === 'dark') setCompLogoDark(dataUrl);
+      else setCompFavicon(dataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveCompany = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingCompany(true);
+    try {
+      await apiRequest('/settings/company', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: compName,
+          logoUrl: compLogo,
+          logoDarkUrl: compLogoDark,
+          faviconUrl: compFavicon,
+          ruc: compRuc,
+          address: compAddress,
+          phone: compPhone,
+          whatsapp: compWhatsapp,
+          currency: compCurrency,
+          paymentMethods,
+        }),
+      });
+      await refreshUser();
+      await loadSettingsData();
+      showToast('Datos empresariales guardados', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo guardar', 'error');
+    } finally {
+      setSavingCompany(false);
+    }
+  };
+
+  const handleSaveBranding = async (e?: FormEvent) => {
+    e?.preventDefault();
+    setSavingBranding(true);
+    try {
+      await onSave({
+        tagline,
+        theme,
+        accentColor: activePalette.accentColor,
+        designConfig: design,
+      });
+      showToast('Personalización guardada en todo el tenant', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al guardar diseño', 'error');
+    } finally {
+      setSavingBranding(false);
+    }
+  };
+
+  const openCreateUser = () => {
+    setEditingUser(null);
+    setUserModal(true);
+  };
+
+  const openEditUser = (u: User) => {
+    setEditingUser(u);
+    setUserModal(true);
+  };
+
+  const handleSaveUserPayload = async (
+    payload: Record<string, unknown>,
+    editingId: string | null,
+  ) => {
+    try {
+      if (editingId) {
+        await apiRequest(`/users/${editingId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        if (editingId === currentUser?.id) {
+          await refreshUser();
+        }
+        showToast('Usuario actualizado correctamente', 'success');
+      } else {
+        await apiRequest('/users', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showToast('Usuario creado correctamente', 'success');
+      }
+      setEditingUser(null);
+      setUserModal(false);
+      await loadSettingsData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al guardar usuario', 'error');
+    }
+  };
+
+  const handleDeleteUser = (u: User) => {
+    confirmAction({
+      title: '¿Eliminar usuario?',
+      description: `Se revocará el acceso de ${u.name} (${u.email}) de forma permanente.`,
+      confirmText: 'Eliminar',
+      destructive: true,
+      onConfirm: async () => {
+        await apiRequest(`/users/${u.id}`, { method: 'DELETE' });
+        await loadSettingsData();
+        showToast('Usuario eliminado', 'success');
+      },
+    });
+  };
+
+  const handleToggleUserActive = async (u: User) => {
+    await apiRequest(`/users/${u.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive: !u.isActive }),
+    });
+    await loadSettingsData();
+    showToast(u.isActive ? 'Usuario desactivado' : 'Usuario activado', 'info');
+  };
+
+  const openNewRole = () => {
+    setEditingRole(null);
+    setRoleModal(true);
+  };
+
+  const openEditRole = (role: RoleDefinition) => {
+    setEditingRole(role);
+    setRoleModal(true);
+  };
+
+  const handleSaveRolePayload = async (
+    payload: { name: string; description: string; permissions: string[] },
+    id: string | null,
+  ) => {
+    try {
+      if (id) {
+        await apiRequest(`/roles/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        showToast('Rol actualizado', 'success');
+      } else {
+        await apiRequest('/roles', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showToast('Rol creado', 'success');
+      }
+      setRoleModal(false);
+      await loadSettingsData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al guardar rol', 'error');
+    }
+  };
+
+  const handleDeleteRole = (role: RoleDefinition) => {
+    confirmAction({
+      title: `¿Eliminar rol "${role.name}"?`,
+      description: 'Esta acción no se puede deshacer.',
+      confirmText: 'Eliminar',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await apiRequest(`/roles/${role.id}`, { method: 'DELETE' });
+          await loadSettingsData();
+          showToast('Rol eliminado', 'success');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'No se pudo eliminar', 'error');
+        }
+      },
+    });
+  };
+
+  const handleCreateApi = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/connections', {
+        method: 'POST',
+        body: JSON.stringify({ name: cName, provider: cProvider, baseUrl: cUrl, apiKey: cKey }),
+      });
+      setCName('');
+      setCUrl('');
+      setCKey('');
+      setApiModal(false);
+      await loadSettingsData();
+      showToast('Conexión API registrada', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al registrar API', 'error');
+    }
+  };
+
+  const handleTestApi = async (id: string) => {
+    await apiRequest(`/connections/${id}/test`, { method: 'POST' });
+    await loadSettingsData();
+    showToast('Prueba de conexión ejecutada', 'info');
+  };
+
+  const handleDeleteApi = (conn: ApiConnection) => {
+    confirmAction({
+      title: '¿Eliminar conexión API?',
+      description: `Se eliminará "${conn.name}" (${conn.provider}).`,
+      confirmText: 'Eliminar',
+      destructive: true,
+      onConfirm: async () => {
+        await apiRequest(`/connections/${conn.id}`, { method: 'DELETE' });
+        await loadSettingsData();
+        showToast('Conexión eliminada', 'success');
+      },
+    });
+  };
+
+  const handleExportBackup = async () => {
+    const res = await apiRequest<{ filename: string; payload: any }>('/backups/export', {
+      method: 'POST',
+    });
+    const blob = new Blob([JSON.stringify(res.payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = res.filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    await loadSettingsData();
+    showToast('Backup exportado correctamente', 'success');
+  };
+
+  const handleRestoreBackup = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const payload = JSON.parse(text);
+      await apiRequest('/backups/restore', {
+        method: 'POST',
+        body: JSON.stringify({ filename: file.name, payload }),
+      });
+      await refreshUser();
+      await loadSettingsData();
+      showToast('Backup restaurado correctamente', 'success');
+    } catch {
+      showToast('El archivo JSON no es válido', 'error');
+    }
+    e.target.value = '';
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      await checkHealth();
+      const res = await apiRequest<{
+        version: string;
+        repo: string;
+        branch: string;
+        localCommit: string | null;
+        remoteCommit: string | null;
+        remoteMessage: string;
+        remoteDate: string | null;
+        updateAvailable: boolean;
+        compareUrl: string;
+        checkedAt: string;
+      }>('/backups/check-update', { method: 'POST' });
+      setVersion(res.version);
+      setUpdateInfo(res);
+      if (res.updateAvailable) {
+        showToast('Nueva actualización disponible en GitHub', 'info');
+      } else {
+        showToast(`Sistema al día (v${res.version})`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error verificando GitHub', 'error');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const inputCls =
+    'w-full px-3.5 py-2.5 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] focus:border-[var(--loa-accent)] focus:ring-2 focus:ring-[var(--loa-accent)]/15 outline-none text-[14px] text-[var(--loa-text)] transition-all';
+
+  const primaryBtn = getButtonClasses();
+
+  const tabs: { key: SettingsTab; label: string; icon: typeof Building2 }[] = (
+    [
+      { key: 'company' as const, label: 'Datos empresariales', icon: Building2, allowed: canCompany },
+      { key: 'branding' as const, label: 'Personalización', icon: Palette, allowed: canBranding },
+      { key: 'users' as const, label: 'Usuarios', icon: Users, allowed: canUsers },
+      { key: 'roles' as const, label: 'Roles y RBAC', icon: ShieldCheck, allowed: canRoles },
+      { key: 'api' as const, label: 'Conexiones API', icon: Plug, allowed: canApi },
+      { key: 'backup' as const, label: 'Actualización y Backup', icon: DatabaseBackup, allowed: canBackups },
+    ]
+  ).filter((t) => t.allowed);
+
+  // Si la pestaña activa no está permitida para este rol, saltar a la primera disponible
+  useEffect(() => {
+    if (tabs.length > 0 && !tabs.some((t) => t.key === tab)) {
+      setTab(tabs[0].key);
+    }
+  }, [tabs, tab]);
+
+  return (
+    <div className="space-y-5 w-full min-w-0 animate-sleek-in pb-24">
+      {/* STICKY TOP TABS BAR (soporta 4 estilos globales: pill, underline, bordered, minimal) */}
+      <div className="sticky top-0 z-20 pt-0.5 pb-1">
+        <div
+          className={`p-1.5 flex flex-nowrap lg:flex-wrap overflow-x-auto no-scrollbar items-center gap-1 ${
+            design.tabStyle === 'underline'
+              ? 'bg-[var(--loa-surface)] rounded-2xl border-b border-[var(--loa-border)] px-2 pb-0'
+              : design.tabStyle === 'minimal'
+              ? 'bg-transparent'
+              : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] rounded-2xl shadow-xs'
+          }`}
+        >
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.key;
+            return (
+              <button
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                className={`relative flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  design.tabStyle === 'underline'
+                    ? `pb-3 ${active ? 'text-[var(--loa-accent)]' : 'text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'}`
+                    : design.tabStyle === 'bordered'
+                    ? `rounded-xl border ${active ? 'border-[var(--loa-accent)] text-[var(--loa-accent-text)] bg-[var(--loa-accent-soft)]/50' : 'border-transparent text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'}`
+                    : `rounded-xl ${active ? 'text-[var(--loa-text)]' : 'text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'}`
+                }`}
+              >
+                {active && design.tabStyle === 'pill' && (
+                  <motion.span
+                    layoutId="settings-tab-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 rounded-xl bg-[var(--loa-surface-muted)]"
+                  />
+                )}
+                {active && design.tabStyle === 'underline' && (
+                  <motion.span
+                    layoutId="settings-tab-underline"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute left-2 right-2 bottom-0 h-[2.5px] rounded-full bg-[var(--loa-accent)]"
+                  />
+                )}
+                <Icon size={15} strokeWidth={1.65} className="relative z-10" />
+                <span className="relative z-10">{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* SKELETON LOADING */}
+      {loadingData ? (
+        <div className="loa-card p-6 space-y-4">
+          <div className="h-16 w-48 rounded-2xl bg-[var(--loa-surface-muted)] animate-pulse" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="h-12 rounded-xl bg-[var(--loa-surface-muted)] animate-pulse" />
+            ))}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* TAB 1: DATOS EMPRESARIALES */}
+          {tab === 'company' && (
+            <form onSubmit={handleSaveCompany} autoComplete="off" className="space-y-4">
+              <div className="loa-card p-6 space-y-6">
+                {/* 3 Cards modernas de identidad visual: Favicon, Logo Claro y Logo Oscuro */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {(
+                    [
+                      {
+                        slot: 'favicon' as const,
+                        title: 'Favicon',
+                        hint: 'Ícono de la pestaña (32×32 / PNG)',
+                        value: compFavicon,
+                        surface: 'bg-[var(--loa-surface-muted)]',
+                        clear: () => setCompFavicon(null),
+                      },
+                      {
+                        slot: 'light' as const,
+                        title: 'Logo modo claro',
+                        hint: 'Se muestra sobre fondos claros',
+                        value: compLogo,
+                        surface: 'bg-[#F8F9FA]',
+                        clear: () => setCompLogo(null),
+                      },
+                      {
+                        slot: 'dark' as const,
+                        title: 'Logo modo oscuro',
+                        hint: 'Se muestra sobre fondos oscuros',
+                        value: compLogoDark,
+                        surface: 'bg-[#111318]',
+                        clear: () => setCompLogoDark(null),
+                      },
+                    ]
+                  ).map((item) => (
+                    <div
+                      key={item.slot}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDraggingSlot(item.slot);
+                      }}
+                      onDragLeave={() => setDraggingSlot(null)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDraggingSlot(null);
+                        processImageFile(e.dataTransfer.files?.[0], item.slot);
+                      }}
+                      className={`rounded-2xl border p-4 flex flex-col gap-3 transition-all ${
+                        draggingSlot === item.slot
+                          ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)]/30'
+                          : 'border-[var(--loa-border)] bg-[var(--loa-surface)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[13.5px] font-semibold text-[var(--loa-text)]">
+                            {item.title}
+                          </p>
+                          <p className="text-[11.5px] text-[var(--loa-text-muted)]">{item.hint}</p>
+                        </div>
+                        {item.value && (
+                          <button
+                            type="button"
+                            onClick={item.clear}
+                            className="text-[11.5px] font-medium text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                        )}
+                      </div>
+
+                      <label
+                        className={`relative group h-28 rounded-xl border border-dashed border-[var(--loa-border-strong)] ${item.surface} flex items-center justify-center cursor-pointer overflow-hidden`}
+                      >
+                        {item.value ? (
+                          <img
+                            src={item.value}
+                            alt={item.title}
+                            className={item.slot === 'favicon' ? 'w-12 h-12 rounded-xl object-contain' : 'max-h-16 max-w-[80%] object-contain'}
+                          />
+                        ) : (
+                          <div className={`flex flex-col items-center gap-1.5 ${item.slot === 'dark' ? 'text-white/60' : 'text-[var(--loa-text-muted)]'}`}>
+                            <Upload size={18} />
+                            <span className="text-[11.5px]">Arrastra o clic</span>
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-black/45 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5 text-[12px] font-medium">
+                          <Upload size={15} />
+                          <span>Cambiar</span>
+                        </div>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            processImageFile(e.target.files?.[0], item.slot);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 min-w-0">
+                  <div>
+                    <label className="block text-[12.5px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Nombre de la empresa
+                    </label>
+                    <input required value={compName} onChange={(e) => setCompName(e.target.value)} className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="block text-[12.5px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      RUC / Identificación fiscal
+                    </label>
+                    <input value={compRuc} onChange={(e) => setCompRuc(e.target.value)} placeholder="20601234567" className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="block text-[12.5px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Moneda del tenant
+                    </label>
+                    <CustomSelect
+                      value={compCurrency}
+                      onChange={setCompCurrency}
+                      options={CURRENCIES.map((c) => ({ value: c.code, label: c.label }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12.5px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Teléfono
+                    </label>
+                    <input value={compPhone} onChange={(e) => setCompPhone(e.target.value)} placeholder="+51 1 442 8890" className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="block text-[12.5px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      WhatsApp
+                    </label>
+                    <input value={compWhatsapp} onChange={(e) => setCompWhatsapp(e.target.value)} placeholder="+51 999 888 777" className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="block text-[12.5px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Dirección
+                    </label>
+                    <input value={compAddress} onChange={(e) => setCompAddress(e.target.value)} placeholder="Av. Principal 123" className={inputCls} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Métodos de pago del tenant */}
+              <div className="loa-card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--loa-border)]">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] flex items-center justify-center shrink-0">
+                      <CreditCard size={16} />
+                    </div>
+                    <div>
+                      <h3 className="text-[14.5px] font-semibold text-[var(--loa-text)]">Métodos de pago</h3>
+                      <p className="text-[12px] text-[var(--loa-text-muted)]">
+                        Agrega foto/QR, número de cuenta y titular. Se muestran con botón para copiar en recibos y portal de clientes.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPaymentMethods((prev) => [
+                        ...prev,
+                        {
+                          id: `pm-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                          label: '',
+                          accountNumber: '',
+                          holderName: '',
+                          imageUrl: null,
+                        },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] cursor-pointer shrink-0"
+                  >
+                    <Plus size={14} />
+                    Agregar método
+                  </button>
+                </div>
+
+                {paymentMethods.length === 0 ? (
+                  <div className="py-8 px-4 rounded-xl border border-dashed border-[var(--loa-border-strong)] bg-[var(--loa-surface-muted)]/30 text-center">
+                    <CreditCard size={22} className="mx-auto mb-2 text-[var(--loa-text-muted)]" />
+                    <p className="text-[13px] font-medium text-[var(--loa-text)]">Aún no hay métodos de pago</p>
+                    <p className="text-[12px] text-[var(--loa-text-muted)] mt-0.5">
+                      Ejemplo: Yape, Plin, BCP, Interbank o BBVA.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {paymentMethods.map((pm, idx) => (
+                      <div
+                        key={pm.id}
+                        className="p-4 rounded-2xl border border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/25 space-y-3"
+                      >
+                        <div className="flex items-start gap-3">
+                          {/* Foto / Logo / QR */}
+                          <label className="relative w-18 h-18 rounded-xl border border-dashed border-[var(--loa-border-strong)] bg-[var(--loa-surface)] flex flex-col items-center justify-center overflow-hidden cursor-pointer shrink-0 hover:border-[var(--loa-accent)] transition-colors">
+                            {pm.imageUrl ? (
+                              <img src={pm.imageUrl} alt={pm.label || 'Pago'} className="w-full h-full object-cover" />
+                            ) : (
+                              <>
+                                <Upload size={16} className="text-[var(--loa-text-muted)]" />
+                                <span className="text-[10px] text-[var(--loa-text-muted)] mt-0.5">Foto</span>
+                              </>
+                            )}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                if (file.size > 1.5 * 1024 * 1024) {
+                                  showToast('La imagen debe pesar menos de 1.5 MB', 'warning');
+                                  return;
+                                }
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  const url = String(reader.result);
+                                  setPaymentMethods((prev) =>
+                                    prev.map((item) => (item.id === pm.id ? { ...item, imageUrl: url } : item)),
+                                  );
+                                };
+                                reader.readAsDataURL(file);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+
+                          <div className="flex-1 min-w-0 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11.5px] font-semibold text-[var(--loa-text-secondary)]">
+                                Método #{idx + 1}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                {pm.imageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPaymentMethods((prev) =>
+                                        prev.map((item) => (item.id === pm.id ? { ...item, imageUrl: null } : item)),
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded-lg text-[11px] text-[var(--loa-text-muted)] hover:text-[var(--loa-text)] cursor-pointer"
+                                  >
+                                    Quitar foto
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setPaymentMethods((prev) => prev.filter((item) => item.id !== pm.id))}
+                                  className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"
+                                  title="Eliminar método de pago"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </div>
+
+                            <input
+                              value={pm.label || ''}
+                              onChange={(e) =>
+                                setPaymentMethods((prev) =>
+                                  prev.map((item) => (item.id === pm.id ? { ...item, label: e.target.value } : item)),
+                                )
+                              }
+                              placeholder="Nombre / Banco (ej. Yape, BCP)"
+                              className={inputCls}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11.5px] font-medium text-[var(--loa-text-secondary)] mb-1">
+                              Número de cuenta / celular
+                            </label>
+                            <input
+                              inputMode="numeric"
+                              value={pm.accountNumber}
+                              onChange={(e) =>
+                                setPaymentMethods((prev) =>
+                                  prev.map((item) =>
+                                    item.id === pm.id ? { ...item, accountNumber: e.target.value } : item,
+                                  ),
+                                )
+                              }
+                              placeholder="Ej. 191-12345678-0-99"
+                              className={`${inputCls} font-mono`}
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11.5px] font-medium text-[var(--loa-text-secondary)] mb-1">
+                              A nombre de
+                            </label>
+                            <input
+                              value={pm.holderName}
+                              onChange={(e) =>
+                                setPaymentMethods((prev) =>
+                                  prev.map((item) =>
+                                    item.id === pm.id ? { ...item, holderName: e.target.value } : item,
+                                  ),
+                                )
+                              }
+                              placeholder="Titular de la cuenta"
+                              className={inputCls}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Bottom save bar (inline en móvil para no tapar contenido, sticky en escritorio) */}
+              <div className="lg:sticky lg:bottom-3 z-20 bg-[var(--loa-surface)] border border-[var(--loa-border)] rounded-2xl px-4 py-2.5 shadow-sm flex items-center justify-between gap-3">
+                <span className="hidden sm:inline text-[12.5px] text-[var(--loa-text-muted)]">
+                  Slug del tenant: <strong className="text-[var(--loa-text)]">{tenant?.slug}</strong>
+                </span>
+                <button
+                  type="submit"
+                  disabled={savingCompany}
+                  className={`${primaryBtn.className} w-full sm:w-auto`}
+                  style={primaryBtn.style}
+                >
+                  <Save size={15} />
+                  {savingCompany ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 2: PERSONALIZACIÓN COMPLETA */}
+          {tab === 'branding' && (
+            <form onSubmit={handleSaveBranding} className="space-y-5">
+              {/* Paletas independientes Modo Claro y Modo Oscuro (MD3 Color Picker) */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                {/* Modo Claro */}
+                <div className="loa-card p-6 space-y-4">
+                  <div className="flex items-center gap-2.5 pb-3 border-b border-[var(--loa-border)]">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                      <Sun size={16} />
+                    </div>
+                    <span className="text-[14.5px] font-semibold text-[var(--loa-text)]">
+                      Modo claro
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    <ColorPicker
+                      label="Color de botones"
+                      value={design.light.buttonColor}
+                      placeholder="#111318"
+                      onChange={(c) => setPaletteColor('light', { buttonColor: c })}
+                    />
+                    <ColorPicker
+                      label="Texto del botón"
+                      value={design.light.buttonTextColor}
+                      placeholder="#FFFFFF"
+                      onChange={(c) => setPaletteColor('light', { buttonTextColor: c })}
+                    />
+                    <ColorPicker
+                      label="Color de texto"
+                      value={design.light.textColor}
+                      placeholder="#111318"
+                      onChange={(c) => setPaletteColor('light', { textColor: c })}
+                    />
+                    <ColorPicker
+                      label="Fondo general"
+                      value={design.light.bgColor}
+                      placeholder="#F6F6F7"
+                      onChange={(c) => setPaletteColor('light', { bgColor: c })}
+                    />
+                    <ColorPicker
+                      label="Fondo de cards"
+                      value={design.light.cardBg}
+                      placeholder="#FFFFFF"
+                      onChange={(c) => setPaletteColor('light', { cardBg: c })}
+                    />
+                    <ColorPicker
+                      label="Color de acento"
+                      value={design.light.accentColor}
+                      placeholder="#2563EB"
+                      onChange={(c) => setPaletteColor('light', { accentColor: c })}
+                    />
+                    <ColorPicker
+                      label="Borde de cards"
+                      value={design.light.cardBorderColor}
+                      placeholder="#EAECF0"
+                      onChange={(c) => setPaletteColor('light', { cardBorderColor: c })}
+                    />
+                    <div>
+                      <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                        Estilo de borde
+                      </label>
+                    <CustomSelect
+                      value={design.light.cardBorderStyle}
+                      onChange={(val) => setPaletteColor('light', { cardBorderStyle: val as any })}
+                      options={[
+                        { value: 'solid', label: 'Sólido' },
+                        { value: 'dashed', label: 'Discontinuo' },
+                        { value: 'dotted', label: 'Punteado' },
+                        { value: 'none', label: 'Sin borde' },
+                      ]}
+                    />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Modo Oscuro */}
+                <div className="loa-card p-6 space-y-4">
+                  <div className="flex items-center gap-2.5 pb-3 border-b border-[var(--loa-border)]">
+                    <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-400 flex items-center justify-center">
+                      <Moon size={16} />
+                    </div>
+                    <span className="text-[14.5px] font-semibold text-[var(--loa-text)]">
+                      Modo oscuro
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    <ColorPicker
+                      label="Color de botones"
+                      value={design.dark.buttonColor}
+                      placeholder="#FFFFFF"
+                      onChange={(c) => setPaletteColor('dark', { buttonColor: c })}
+                    />
+                    <ColorPicker
+                      label="Texto del botón"
+                      value={design.dark.buttonTextColor}
+                      placeholder="#111318"
+                      onChange={(c) => setPaletteColor('dark', { buttonTextColor: c })}
+                    />
+                    <ColorPicker
+                      label="Color de texto"
+                      value={design.dark.textColor}
+                      placeholder="#F3F4F6"
+                      onChange={(c) => setPaletteColor('dark', { textColor: c })}
+                    />
+                    <ColorPicker
+                      label="Fondo general"
+                      value={design.dark.bgColor}
+                      placeholder="#0B0D12"
+                      onChange={(c) => setPaletteColor('dark', { bgColor: c })}
+                    />
+                    <ColorPicker
+                      label="Fondo de cards"
+                      value={design.dark.cardBg}
+                      placeholder="#12151D"
+                      onChange={(c) => setPaletteColor('dark', { cardBg: c })}
+                    />
+                    <ColorPicker
+                      label="Color de acento"
+                      value={design.dark.accentColor}
+                      placeholder="#3B82F6"
+                      onChange={(c) => setPaletteColor('dark', { accentColor: c })}
+                    />
+                    <ColorPicker
+                      label="Borde de cards"
+                      value={design.dark.cardBorderColor}
+                      placeholder="#262B36"
+                      onChange={(c) => setPaletteColor('dark', { cardBorderColor: c })}
+                    />
+                    <div>
+                      <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                        Estilo de borde
+                      </label>
+                    <CustomSelect
+                      value={design.dark.cardBorderStyle}
+                      onChange={(val) => setPaletteColor('dark', { cardBorderStyle: val as any })}
+                      options={[
+                        { value: 'solid', label: 'Sólido' },
+                        { value: 'dashed', label: 'Discontinuo' },
+                        { value: 'dotted', label: 'Punteado' },
+                        { value: 'none', label: 'Sin borde' },
+                      ]}
+                    />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Tema y Tipografía */}
+              <div className="loa-card p-6">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Tema
+                    </label>
+                    <div className="p-1 rounded-xl bg-[var(--loa-surface-muted)] grid grid-cols-3 gap-1">
+                      {(['dark', 'light', 'system'] as const).map((m) => (
+                        <button
+                          type="button"
+                          key={m}
+                          onClick={() => setTheme(m)}
+                          className={`py-1.5 rounded-lg text-[12px] font-medium cursor-pointer transition-all ${
+                            theme === m
+                              ? 'bg-[var(--loa-surface)] text-[var(--loa-text)] shadow-xs'
+                              : 'text-[var(--loa-text-muted)]'
+                          }`}
+                        >
+                          {m === 'dark' ? 'Oscuro' : m === 'light' ? 'Claro' : 'Sistema'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Tipografía global
+                    </label>
+                    <CustomSelect
+                      value={design.fontFamily}
+                      onChange={(val) => setDesign({ fontFamily: val })}
+                      options={FONTS.map((f) => ({ value: f, label: f }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Tamaño de texto
+                    </label>
+                    <CustomSelect
+                      value={String(design.fontSize)}
+                      onChange={(val) => setDesign({ fontSize: Number(val) })}
+                      options={FONT_SIZES.map((s) => ({ value: String(s.value), label: s.label }))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Radio, Inputs, Badges, Tabs, Densidad, Avatares y Animaciones */}
+              <div className="loa-card p-6 space-y-5">
+                <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                  Sistema de forma, densidad y movimiento
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Radio de bordes global
+                    </label>
+                    <CustomSelect
+                      value={design.borderRadius}
+                      onChange={(v) => setDesign({ borderRadius: v as any })}
+                      options={[
+                        { value: 'sharp', label: 'Recto (6px)' },
+                        { value: 'soft', label: 'Suave (12px)' },
+                        { value: 'rounded', label: 'Redondeado (18px)' },
+                        { value: 'pill', label: 'Muy redondeado (24px)' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Estilos de inputs (4)
+                    </label>
+                    <CustomSelect
+                      value={design.inputStyle}
+                      onChange={(v) => setDesign({ inputStyle: v as any })}
+                      options={[
+                        { value: 'sleek', label: 'Borde fino' },
+                        { value: 'filled', label: 'Relleno suave' },
+                        { value: 'underline', label: 'Línea inferior' },
+                        { value: 'pill', label: 'Cápsula' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Estilos de pestañas (4)
+                    </label>
+                    <CustomSelect
+                      value={design.tabStyle}
+                      onChange={(v) => setDesign({ tabStyle: v as any })}
+                      options={[
+                        { value: 'pill', label: 'Pill deslizante' },
+                        { value: 'underline', label: 'Línea inferior' },
+                        { value: 'bordered', label: 'Bordeado' },
+                        { value: 'minimal', label: 'Minimal' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Estilos de badges (4)
+                    </label>
+                    <CustomSelect
+                      value={design.badgeStyle}
+                      onChange={(v) => setDesign({ badgeStyle: v as any })}
+                      options={[
+                        { value: 'soft', label: 'Pastel suave' },
+                        { value: 'solid', label: 'Sólido' },
+                        { value: 'outline', label: 'Bordeado' },
+                        { value: 'dot', label: 'Con punto indicador' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Densidad de la interfaz
+                    </label>
+                    <CustomSelect
+                      value={design.density}
+                      onChange={(v) => setDesign({ density: v as any })}
+                      options={[
+                        { value: 'compact', label: 'Compacta' },
+                        { value: 'standard', label: 'Estándar' },
+                        { value: 'spacious', label: 'Espaciosa' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Forma de avatares
+                    </label>
+                    <CustomSelect
+                      value={design.avatarShape}
+                      onChange={(v) => setDesign({ avatarShape: v as any })}
+                      options={[
+                        { value: 'circle', label: 'Circular' },
+                        { value: 'squircle', label: 'Squircle' },
+                        { value: 'square', label: 'Cuadrado suave' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Animaciones
+                    </label>
+                    <CustomSelect
+                      value={design.motionPreset}
+                      onChange={(v) => setDesign({ motionPreset: v as any })}
+                      options={[
+                        { value: 'spring', label: 'Fluida (spring)' },
+                        { value: 'fast', label: 'Rápida' },
+                        { value: 'none', label: 'Desactivadas' },
+                      ]}
+                    />
+                  </div>
+                  <div className="flex flex-col justify-end gap-1.5">
+                    <span className="text-[11px] text-[var(--loa-text-muted)]">Vista previa badges</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className={getBadgeClasses('accent')}>Admin</span>
+                      <span className={getBadgeClasses('mint')}>Activo</span>
+                      <span className={getBadgeClasses('peach')}>Alerta</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Checkbox (4), Estilo de Cards (4) y Columnas por dispositivo */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 pt-4 border-t border-[var(--loa-border)]">
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Estilo de checkboxes (4)
+                    </label>
+                    <CustomSelect
+                      value={design.checkboxStyle}
+                      onChange={(v) => setDesign({ checkboxStyle: v as any })}
+                      options={[
+                        { value: 'check', label: 'Cuadrado check' },
+                        { value: 'round', label: 'Circular' },
+                        { value: 'switch', label: 'Switch deslizante' },
+                        { value: 'soft', label: 'Suave minimal' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Estilo de cards (4)
+                    </label>
+                    <CustomSelect
+                      value={design.cardStyle}
+                      onChange={(v) => setDesign({ cardStyle: v as any })}
+                      options={[
+                        { value: 'default', label: 'Estándar' },
+                        { value: 'flat', label: 'Plano (sin sombra)' },
+                        { value: 'elevated', label: 'Elevado' },
+                        { value: 'glass', label: 'Glass translúcido' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Columnas cards (PC)
+                    </label>
+                    <CustomSelect
+                      value={String(design.cardColsDesktop)}
+                      onChange={(v) => setDesign({ cardColsDesktop: Number(v) })}
+                      options={[
+                        { value: '2', label: '2 columnas' },
+                        { value: '3', label: '3 columnas' },
+                        { value: '4', label: '4 columnas' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Columnas cards (Tablet)
+                    </label>
+                    <CustomSelect
+                      value={String(design.cardColsTablet)}
+                      onChange={(v) => setDesign({ cardColsTablet: Number(v) })}
+                      options={[
+                        { value: '1', label: '1 columna' },
+                        { value: '2', label: '2 columnas' },
+                        { value: '3', label: '3 columnas' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Columnas cards (Móvil)
+                    </label>
+                    <CustomSelect
+                      value={String(design.cardColsMobile)}
+                      onChange={(v) => setDesign({ cardColsMobile: Number(v) })}
+                      options={[
+                        { value: '1', label: '1 columna' },
+                        { value: '2', label: '2 columnas' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 pt-1">
+                  <span className="text-[11.5px] text-[var(--loa-text-muted)]">Vista previa checkbox:</span>
+                  <GlobalCheckbox checked={true} label="Activo" />
+                  <GlobalCheckbox checked={false} label="Inactivo" />
+                </div>
+              </div>
+
+              {/* 4 Estilos de Selectores global */}
+              <div className="loa-card p-6 space-y-4">
+                <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                  Estilos de selectores global (4)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {SELECT_STYLES.map((sel) => {
+                    const active = design.selectStyle === sel.id;
+                    return (
+                      <div
+                        key={sel.id}
+                        onClick={() => setDesign({ selectStyle: sel.id })}
+                        className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col gap-2.5 ${
+                          active
+                            ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)]/40'
+                            : 'border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)]'
+                        }`}
+                      >
+                        <div className="pointer-events-none">
+                          <CustomSelect
+                            styleOverride={sel.id}
+                            value="opt1"
+                            onChange={() => {}}
+                            options={[{ value: 'opt1', label: 'Opción ejemplo' }]}
+                          />
+                        </div>
+                        <span className="text-[12px] font-medium text-[var(--loa-text-secondary)]">
+                          {sel.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4 Estilos de Switcher de Modo Claro / Oscuro */}
+              <div className="loa-card p-6 space-y-4">
+                <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                  Estilos del selector de tema (4)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {SWITCHER_STYLES.map((sw) => {
+                    const active = design.themeSwitcherStyle === sw.id;
+                    return (
+                      <div
+                        key={sw.id}
+                        onClick={() => setDesign({ themeSwitcherStyle: sw.id })}
+                        className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col items-center justify-between gap-3 ${
+                          active
+                            ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)]/40'
+                            : 'border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)]'
+                        }`}
+                      >
+                        <div className="pointer-events-none w-full flex justify-center">
+                          <ThemeSwitcher styleOverride={sw.id} layoutKey={`preview-${sw.id}`} />
+                        </div>
+                        <span className="text-[12px] font-medium text-[var(--loa-text-secondary)]">
+                          {sw.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6 Estilos de Botones */}
+              <div className="loa-card p-6 space-y-4">
+                <p className="text-[14px] font-semibold text-[var(--loa-text)]">Estilos de botones (6)</p>
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+                  {BUTTON_STYLES.map((b) => {
+                    const preview = getButtonClasses(b.id);
+                    const active = design.buttonStyle === b.id;
+                    return (
+                      <div
+                        key={b.id}
+                        onClick={() => setDesign({ buttonStyle: b.id })}
+                        className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col items-center gap-2.5 ${
+                          active
+                            ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)]/40'
+                            : 'border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)]'
+                        }`}
+                      >
+                        <span className={preview.className} style={preview.style}>
+                          Botón
+                        </span>
+                        <span className="text-[12px] font-medium text-[var(--loa-text-secondary)]">
+                          {b.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6 Estilos de Sidebar (en vivo) */}
+              <div className="loa-card p-6 space-y-4">
+                <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                  Estilos de sidebar (6 — cambia en vivo)
+                </p>
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+                  {SIDEBAR_STYLES.map((s) => {
+                    const active = design.sidebarStyle === s.id;
+                    return (
+                      <button
+                        type="button"
+                        key={s.id}
+                        onClick={() => setDesign({ sidebarStyle: s.id })}
+                        className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer space-y-2 ${
+                          active
+                            ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)]/40'
+                            : 'border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)]'
+                        }`}
+                      >
+                        <div className="h-12 rounded-xl bg-[var(--loa-surface-muted)] p-1.5 flex gap-1.5">
+                          <div
+                            className={`h-full rounded-lg bg-[var(--loa-surface)] ${
+                              s.id === 'compact' ? 'w-3' : 'w-6'
+                            } ${s.id === 'bordered' ? 'border border-[var(--loa-text)]/40' : ''}`}
+                          />
+                          <div className="flex-1 rounded-lg bg-[var(--loa-surface)]/40" />
+                        </div>
+                        <span className="block text-[12px] font-medium text-[var(--loa-text)]">
+                          {s.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6 Estilos de Modal + Posición */}
+              <div className="loa-card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                    Modales de confirmación (6 estilos + posición)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      confirmAction({
+                        title: 'Vista previa de confirmación',
+                        description: 'Este modal usa el estilo y posición seleccionados globalmente.',
+                        confirmText: 'Entendido',
+                        onConfirm: () => {},
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Layers size={14} />
+                    Probar modal
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {MODAL_STYLES.map((m) => (
+                    <button
+                      type="button"
+                      key={m.id}
+                      onClick={() => setDesign({ modalStyle: m.id })}
+                      className={`px-3 py-2.5 rounded-xl border text-[12.5px] font-medium transition-all cursor-pointer ${
+                        design.modalStyle === m.id
+                          ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
+                          : 'border-[var(--loa-border)] text-[var(--loa-text-secondary)] hover:bg-[var(--loa-surface-hover)]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[12px] text-[var(--loa-text-muted)] mr-1">Posición:</span>
+                  {MODAL_POSITIONS.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => setDesign({ modalPosition: p.id })}
+                      className={`px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer transition-colors ${
+                        design.modalPosition === p.id
+                          ? 'bg-[var(--loa-surface-muted)] text-[var(--loa-text)]'
+                          : 'text-[var(--loa-text-muted)] hover:text-[var(--loa-text)]'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 6 Estilos de Toast + Posición */}
+              <div className="loa-card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                    Toasts modernos (6 estilos + posición)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => showToast('Vista previa de notificación moderna', 'success')}
+                    className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bell size={14} />
+                    Probar toast
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {TOAST_STYLES.map((ts) => (
+                    <button
+                      type="button"
+                      key={ts.id}
+                      onClick={() => {
+                        setDesign({ toastStyle: ts.id });
+                      }}
+                      className={`px-3 py-2.5 rounded-xl border text-[12.5px] font-medium transition-all cursor-pointer ${
+                        design.toastStyle === ts.id
+                          ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
+                          : 'border-[var(--loa-border)] text-[var(--loa-text-secondary)] hover:bg-[var(--loa-surface-hover)]'
+                      }`}
+                    >
+                      {ts.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[12px] text-[var(--loa-text-muted)] mr-1">Posición:</span>
+                  {TOAST_POSITIONS.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => setDesign({ toastPosition: p.id })}
+                      className={`px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer transition-colors ${
+                        design.toastPosition === p.id
+                          ? 'bg-[var(--loa-surface-muted)] text-[var(--loa-text)]'
+                          : 'text-[var(--loa-text-muted)] hover:text-[var(--loa-text)]'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 6 Estilos de Tabla responsive en card + 6 Calendarios */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                <div className="loa-card p-6 space-y-4">
+                  <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                    Tablas responsive en card (6)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {TABLE_STYLES.map((tb) => (
+                      <button
+                        type="button"
+                        key={tb.id}
+                        onClick={() => setDesign({ tableStyle: tb.id })}
+                        className={`px-3 py-2 rounded-xl border text-[12px] font-medium cursor-pointer transition-all ${
+                          design.tableStyle === tb.id
+                            ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
+                            : 'border-[var(--loa-border)] text-[var(--loa-text-secondary)]'
+                        }`}
+                      >
+                        {tb.label}
+                      </button>
+                    ))}
+                  </div>
+                  <ResponsiveTablePreview styleId={design.tableStyle} />
+                </div>
+
+                <div className="loa-card p-6 space-y-4">
+                  <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                    Calendario y fechas global (6)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {CALENDAR_STYLES.map((cal) => (
+                      <button
+                        type="button"
+                        key={cal.id}
+                        onClick={() => setDesign({ calendarStyle: cal.id })}
+                        className={`px-3 py-2 rounded-xl border text-[12px] font-medium cursor-pointer transition-all ${
+                          design.calendarStyle === cal.id
+                            ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
+                            : 'border-[var(--loa-border)] text-[var(--loa-text-secondary)]'
+                        }`}
+                      >
+                        {cal.label}
+                      </button>
+                    ))}
+                  </div>
+                  <GlobalCalendarPreview styleId={design.calendarStyle} />
+                </div>
+              </div>
+
+              {/* 6 Estilos de Chat global en Cards */}
+              <div className="loa-card p-6 space-y-4">
+                <p className="text-[14px] font-semibold text-[var(--loa-text)]">
+                  Estilos de chat global (6)
+                </p>
+                <ChatStyleCardsGrid
+                  selected={design.chatStyle}
+                  onSelect={(chatStyle) => setDesign({ chatStyle })}
+                />
+              </div>
+
+              {/* Bottom save bar (inline en móvil para no tapar contenido, sticky en escritorio) */}
+              <div className="lg:sticky lg:bottom-3 z-20 bg-[var(--loa-surface)] border border-[var(--loa-border)] rounded-2xl px-4 py-2.5 shadow-sm flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetDesign();
+                    showToast('Valores restaurados (recuerda guardar)', 'info');
+                  }}
+                  className="px-3.5 h-10 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text-secondary)] flex items-center justify-center gap-1.5 cursor-pointer flex-1 sm:flex-none"
+                >
+                  <RotateCcw size={14} />
+                  Restaurar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingBranding}
+                  className={`${primaryBtn.className} flex-1 sm:flex-none whitespace-nowrap`}
+                  style={primaryBtn.style}
+                >
+                  <Save size={15} />
+                  {savingBranding ? 'Guardando...' : 'Guardar'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 3: USUARIOS (buscador AJAX + botón dentro + estilo global de tabla) */}
+          {tab === 'users' && (
+            <div
+              className={
+                design.tableStyle === 'floating'
+                  ? 'space-y-3'
+                  : `loa-card overflow-hidden ${
+                      design.tableStyle === 'bordered' ? '!border-[var(--loa-border-strong)]' : ''
+                    }`
+              }
+            >
+              {/* Toolbar interna de la tabla: Buscador AJAX + Botón Crear usuario */}
+              <div
+                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 ${
+                  design.tableStyle === 'floating'
+                    ? 'loa-card'
+                    : 'border-b border-[var(--loa-border)]'
+                }`}
+              >
+                <div className="relative w-full sm:max-w-xs">
+                  {searchingUsers ? (
+                    <Loader2
+                      size={15}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-accent)] animate-spin"
+                    />
+                  ) : (
+                    <Search
+                      size={15}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)]"
+                    />
+                  )}
+                  <input
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Buscar por nombre, correo o cargo..."
+                    autoComplete="off"
+                    className="w-full pl-9 pr-8 py-2 rounded-xl bg-[var(--loa-surface-muted)]/60 border border-[var(--loa-border)] focus:border-[var(--loa-accent)] focus:bg-[var(--loa-surface)] outline-none text-[13.5px] text-[var(--loa-text)] transition-all"
+                  />
+                  {userSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setUserSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)] hover:text-[var(--loa-text)] cursor-pointer"
+                      aria-label="Limpiar búsqueda"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {canCreateUser && (
+                  <button
+                    onClick={openCreateUser}
+                    className={`${primaryBtn.className} shrink-0`}
+                    style={primaryBtn.style}
+                  >
+                    <Plus size={15} />
+                    Crear usuario
+                  </button>
+                )}
+              </div>
+
+              {/* Contenido según estilo de tabla global en Personalización */}
+              {users.length === 0 ? (
+                <div className={`py-14 px-6 text-center ${design.tableStyle === 'floating' ? 'loa-card' : ''}`}>
+                  <p className="text-[13.5px] font-medium text-[var(--loa-text)]">
+                    No se encontraron usuarios
+                  </p>
+                  <p className="text-[12.5px] text-[var(--loa-text-muted)] mt-1">
+                    {userSearch
+                      ? `Sin resultados para "${userSearch}".`
+                      : 'Crea el primer usuario para este tenant.'}
+                  </p>
+                </div>
+              ) : design.tableStyle === 'cards' ? (
+                <div className={`p-5 ${getCardGridClass()}`}>
+                  {users.map((u) => (
+                    <div
+                      key={u.id}
+                      className="rounded-2xl border border-[var(--loa-border)] bg-[var(--loa-surface)] p-4 flex flex-col gap-3 hover:border-[var(--loa-border-strong)] transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 loa-avatar bg-gradient-to-br from-slate-700 to-slate-900 text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+                            {getInitials(u.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-semibold text-[var(--loa-text)] truncate">{u.name}</p>
+                            <p className="text-[12px] text-[var(--loa-text-muted)] truncate">{u.email}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {canEditUser && (
+                            <button
+                              onClick={() => openEditUser(u)}
+                              className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer"
+                              title="Editar usuario"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                          {canDeleteUser && u.id !== currentUser?.id && (
+                            <button
+                              onClick={() => handleDeleteUser(u)}
+                              className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                              title="Eliminar usuario"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-[13px] text-[var(--loa-text-secondary)]">{u.title}</p>
+                      <div className="pt-2 border-t border-[var(--loa-border)] flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] text-[12px] font-medium">
+                          {u.roleDef?.name || u.role}
+                        </span>
+                        <button
+                          onClick={() => handleToggleUserActive(u)}
+                          className={`px-2 py-0.5 rounded-md text-[11.5px] font-medium cursor-pointer ${
+                            u.isActive
+                              ? 'bg-[var(--loa-mint-bg)] text-[var(--loa-mint-text)]'
+                              : 'bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)]'
+                          }`}
+                        >
+                          {u.isActive ? 'Activo' : 'Inactivo'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {design.tableStyle !== 'floating' && (
+                    <div
+                      className={`hidden md:grid grid-cols-12 gap-4 px-5 border-b border-[var(--loa-border)] text-[12px] font-medium text-[var(--loa-text-muted)] ${
+                        design.tableStyle === 'compact' ? 'py-2' : 'py-3'
+                      }`}
+                    >
+                      <div className="col-span-4">Usuario</div>
+                      <div className="col-span-3">Cargo</div>
+                      <div className="col-span-2">Rol RBAC</div>
+                      <div className="col-span-1">Estado</div>
+                      <div className="col-span-2 text-right">Acciones</div>
+                    </div>
+                  )}
+                  <div
+                    className={
+                      design.tableStyle === 'floating'
+                        ? 'space-y-2'
+                        : 'divide-y divide-[var(--loa-border)]'
+                    }
+                  >
+                    {users.map((u, idx) => (
+                      <div
+                        key={u.id}
+                        className={`grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 px-5 items-center transition-colors ${
+                          design.tableStyle === 'compact' ? 'py-2' : 'py-3.5'
+                        } ${
+                          design.tableStyle === 'striped' && idx % 2 === 1
+                            ? 'bg-[var(--loa-surface-muted)]/55'
+                            : 'hover:bg-[var(--loa-surface-hover)]'
+                        } ${
+                          design.tableStyle === 'floating'
+                            ? 'loa-card hover:border-[var(--loa-border-strong)]'
+                            : ''
+                        }`}
+                      >
+                        <div className="md:col-span-4 flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 loa-avatar bg-gradient-to-br from-slate-700 to-slate-900 text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+                            {getInitials(u.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-medium text-[var(--loa-text)] truncate">{u.name}</p>
+                            <p className="text-[12px] text-[var(--loa-text-muted)] truncate">{u.email}</p>
+                          </div>
+                        </div>
+                        <div className="md:col-span-3 text-[13.5px] text-[var(--loa-text-secondary)]">{u.title}</div>
+                        <div className="md:col-span-2">
+                          <span className={getBadgeClasses('accent')}>
+                            {u.roleDef?.name || u.role}
+                          </span>
+                        </div>
+                        <div className="md:col-span-1">
+                          <button
+                            onClick={() => handleToggleUserActive(u)}
+                            className={`cursor-pointer ${getBadgeClasses(u.isActive ? 'mint' : 'neutral')}`}
+                          >
+                            {u.isActive ? 'Activo' : 'Inactivo'}
+                          </button>
+                        </div>
+                        <div className="md:col-span-2 flex md:justify-end items-center gap-1">
+                          {canEditUser && (
+                            <button
+                              onClick={() => openEditUser(u)}
+                              className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer"
+                              title="Editar usuario"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                          {canDeleteUser && u.id !== currentUser?.id && (
+                            <button
+                              onClick={() => handleDeleteUser(u)}
+                              className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                              title="Eliminar usuario"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: ROLES Y PERMISOS RBAC (rediseñado con barra visual de cobertura) */}
+          {tab === 'roles' && (
+            <div className="space-y-4">
+              <div className="flex justify-end">
+                <button onClick={openNewRole} className={primaryBtn.className} style={primaryBtn.style}>
+                  <Plus size={15} />
+                  Crear rol
+                </button>
+              </div>
+
+              <div className={getCardGridClass()}>
+                {roles.map((role) => {
+                  const rolePerms = Array.isArray(role.permissions) ? role.permissions : [];
+                  const pct = catalog.length > 0 ? Math.round((rolePerms.length / catalog.length) * 100) : 0;
+                  const modules = Array.from(
+                    new Set(
+                      catalog
+                        .filter((c) => rolePerms.includes(c.key))
+                        .map((c) => c.module),
+                    ),
+                  );
+
+                  return (
+                    <div key={role.id} className="loa-card p-5 flex flex-col gap-4 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-[15px] font-semibold text-[var(--loa-text)] truncate">{role.name}</h3>
+                          <p className="text-[12.5px] text-[var(--loa-text-muted)] mt-0.5 line-clamp-2">
+                            {role.description || 'Sin descripción'}
+                          </p>
+                        </div>
+                        {role.isSystem && (
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--loa-surface-muted)] text-[11px] font-medium text-[var(--loa-text-muted)] shrink-0">
+                            Sistema
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Cobertura visual de permisos */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="text-[var(--loa-text-muted)]">Permisos activos</span>
+                          <span className="font-semibold text-[var(--loa-text)] tabular-nums">
+                            {rolePerms.length} / {catalog.length}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-[var(--loa-surface-muted)] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[var(--loa-accent)] transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Módulos habilitados */}
+                      <div className="flex flex-wrap gap-1.5 flex-1 content-start">
+                        {modules.length === 0 ? (
+                          <span className="text-[12px] text-[var(--loa-text-muted)]">Sin módulos asignados</span>
+                        ) : (
+                          modules.map((mod) => (
+                            <span
+                              key={mod}
+                              className="px-2.5 py-0.5 rounded-lg bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] text-[11.5px] font-medium"
+                            >
+                              {mod}
+                            </span>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="pt-3 border-t border-[var(--loa-border)] flex items-center justify-between">
+                        <span className="text-[12px] text-[var(--loa-text-muted)]">
+                          {role._count?.users ?? 0} usuario(s)
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => openEditRole(role)}
+                            className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Pencil size={13} />
+                            Editar permisos
+                          </button>
+                          {!role.isSystem && (
+                            <button
+                              onClick={() => handleDeleteRole(role)}
+                              className="p-1.5 rounded-xl text-[var(--loa-text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                              title="Eliminar rol"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: CONEXIONES API */}
+          {tab === 'api' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCName('Facturalo.pe (DNI / RUC)');
+                    setCProvider('Facturalo.pe');
+                    setCUrl('https://api.facturalo.pe/api/v3');
+                    setCKey('');
+                    setApiModal(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plug size={14} className="text-[var(--loa-accent)]" />
+                  Configurar Facturalo.pe
+                </button>
+                <button onClick={() => setApiModal(true)} className={primaryBtn.className} style={primaryBtn.style}>
+                  <Plus size={15} />
+                  Nueva conexión
+                </button>
+              </div>
+
+              <div className="loa-card divide-y divide-[var(--loa-border)]">
+                {connections.length === 0 ? (
+                  <div className="py-14 px-6 flex flex-col items-center text-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-[var(--loa-surface-muted)] flex items-center justify-center text-[var(--loa-text-muted)]">
+                      <Plug size={22} strokeWidth={1.65} />
+                    </div>
+                    <p className="text-[14px] font-medium text-[var(--loa-text)]">
+                      Sin conexiones API configuradas
+                    </p>
+                    <p className="text-[12.5px] text-[var(--loa-text-muted)] max-w-xs">
+                      Conecta WhatsApp, Stripe, correo SMTP o webhooks externos para este tenant.
+                    </p>
+                    <button onClick={() => setApiModal(true)} className={primaryBtn.className} style={primaryBtn.style}>
+                      <Plus size={15} />
+                      Agregar primera conexión
+                    </button>
+                  </div>
+                ) : (
+                  connections.map((conn) => {
+                    return (
+                      <div
+                        key={conn.id}
+                        className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="text-[14.5px] font-semibold text-[var(--loa-text)]">{conn.name}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--loa-surface-muted)] text-[11px] font-medium text-[var(--loa-text-secondary)]">
+                              {conn.provider}
+                            </span>
+                          </div>
+                          <p className="text-[12.5px] text-[var(--loa-text-muted)] truncate">
+                            {conn.baseUrl || 'Sin endpoint definido'} · Estado: {conn.lastStatus}
+                          </p>
+                          {conn.apiKey && (
+                            <div className="flex items-center gap-2 text-[12px] font-mono text-[var(--loa-text-secondary)]">
+                              <span>{conn.apiKey}</span>
+                              <span className="text-[10.5px] font-sans px-1.5 py-0.5 rounded bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)]">
+                                Protegida en servidor
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            onClick={() => handleTestApi(conn.id)}
+                            className="px-3 py-1.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Activity size={14} />
+                            Probar
+                          </button>
+                          <button
+                            onClick={() => handleDeleteApi(conn)}
+                            className="p-2 rounded-xl text-[var(--loa-text-muted)] hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: ACTUALIZACIÓN Y BACKUP */}
+          {tab === 'backup' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="loa-card p-6 space-y-3 min-w-0">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] text-[var(--loa-text-muted)]">Versión instalada</p>
+                      <p className="text-[22px] font-semibold text-[var(--loa-text)] mt-0.5 tabular-nums">
+                        v{version}
+                      </p>
+                      <p className="text-[12.5px] text-[var(--loa-text-secondary)] mt-1 truncate">
+                        {dbStatus?.message || 'PostgreSQL activo'}
+                      </p>
+                    </div>
+                    <button
+                      onClick={handleCheckUpdate}
+                      disabled={checkingUpdate}
+                      className="h-9 px-4 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-2 cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      <RefreshCw size={14} className={checkingUpdate ? 'animate-spin' : ''} />
+                      Verificar
+                    </button>
+                  </div>
+
+                  {updateInfo && (
+                    <div className="pt-3 border-t border-[var(--loa-border)] space-y-1.5 text-[12px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[var(--loa-text-muted)] truncate">
+                          {updateInfo.repo} ({updateInfo.branch})
+                        </span>
+                        {updateInfo.checkedAt && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-medium ${
+                              updateInfo.updateAvailable
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            {updateInfo.updateAvailable ? 'Actualización disponible' : 'Al día'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[var(--loa-text-secondary)] font-mono">
+                        Local: {updateInfo.localCommit ? updateInfo.localCommit.slice(0, 7) : 'N/A'}
+                        {updateInfo.remoteCommit ? ` · GitHub: ${updateInfo.remoteCommit.slice(0, 7)}` : ''}
+                      </p>
+                      {updateInfo.remoteMessage && (
+                        <p className="text-[var(--loa-text-muted)] truncate">
+                          Último commit: {updateInfo.remoteMessage}
+                        </p>
+                      )}
+                      {updateInfo.updateAvailable && (
+                        <div className="pt-1 flex flex-wrap items-center gap-2">
+                          <code className="px-2 py-1 rounded-lg bg-[var(--loa-surface-muted)] text-[11.5px] text-[var(--loa-text)]">
+                            bash scripts/update-production.sh
+                          </code>
+                          {updateInfo.compareUrl && (
+                            <a
+                              href={updateInfo.compareUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[var(--loa-accent)] hover:underline font-medium"
+                            >
+                              Ver cambios
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="loa-card p-6 flex flex-wrap items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-[14.5px] font-semibold text-[var(--loa-text)]">
+                      Copia de seguridad del tenant
+                    </p>
+                    <p className="text-[12.5px] text-[var(--loa-text-muted)] mt-0.5">
+                      Exporta o restaura configuración, roles y datos.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button onClick={handleExportBackup} className={primaryBtn.className} style={primaryBtn.style}>
+                      <Download size={14} />
+                      Exportar JSON
+                    </button>
+                    <label className="h-10 px-3.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-2 cursor-pointer">
+                      <Upload size={14} />
+                      Restaurar
+                      <input type="file" accept="application/json" onChange={handleRestoreBackup} className="hidden" />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="loa-card overflow-hidden">
+                <div className="px-5 py-3 border-b border-[var(--loa-border)] text-[12px] font-medium text-[var(--loa-text-muted)]">
+                  Historial de backups
+                </div>
+                {backupLogs.length === 0 ? (
+                  <div className="py-14 px-6 flex flex-col items-center text-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-[var(--loa-surface-muted)] flex items-center justify-center text-[var(--loa-text-muted)]">
+                      <DatabaseBackup size={22} strokeWidth={1.65} />
+                    </div>
+                    <p className="text-[14px] font-medium text-[var(--loa-text)]">
+                      Aún no tienes backups registrados
+                    </p>
+                    <button onClick={handleExportBackup} className={primaryBtn.className} style={primaryBtn.style}>
+                      <Download size={14} />
+                      Crear primer backup
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--loa-border)]">
+                    {backupLogs.map((b) => (
+                      <div key={b.id} className="px-5 py-3.5 flex items-center justify-between gap-4 min-w-0">
+                        <div className="min-w-0">
+                          <p className="text-[13.5px] font-medium text-[var(--loa-text)] truncate">{b.filename}</p>
+                          <p className="text-[12px] text-[var(--loa-text-muted)]">
+                            {b.type} · {(b.sizeBytes / 1024).toFixed(1)} KB · {b.createdBy}
+                          </p>
+                        </div>
+                        <span className="text-[12px] text-[var(--loa-text-muted)] whitespace-nowrap">
+                          {new Date(b.createdAt).toLocaleString('es-ES')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* MODAL: CREAR / EDITAR USUARIO COMPLETO (3 SECCIONES) */}
+      <UserFormModal
+        open={userModal}
+        editingUser={editingUser}
+        tenant={tenant}
+        roles={roles}
+        onClose={() => {
+          setUserModal(false);
+          setEditingUser(null);
+        }}
+        onSubmit={handleSaveUserPayload}
+      />
+
+      {/* MODAL: CREAR / EDITAR ROL RBAC (rediseñado) */}
+      <RoleFormModal
+        open={roleModal}
+        editingRole={editingRole}
+        catalog={catalog}
+        onClose={() => setRoleModal(false)}
+        onSubmit={handleSaveRolePayload}
+      />
+
+      {/* MODAL: CONEXIÓN API */}
+      {apiModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/35 backdrop-blur-[2px]">
+          <div className="loa-popover w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden animate-sleek-in">
+            <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-[var(--loa-border)] flex items-center justify-between gap-2 shrink-0">
+              <h3 className="text-[15.5px] sm:text-[16px] font-semibold text-[var(--loa-text)] truncate">Nueva conexión API</h3>
+              <button onClick={() => setApiModal(false)} className="p-1 text-[var(--loa-text-muted)] cursor-pointer shrink-0">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateApi} autoComplete="off" className="p-4 sm:p-6 space-y-3.5 overflow-y-auto min-h-0">
+              <input required value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Nombre (ej. WhatsApp Principal)" className={inputCls} />
+              <CustomSelect
+                value={cProvider}
+                onChange={(val) => {
+                  setCProvider(val);
+                  if (val === 'Facturalo.pe' && !cUrl) {
+                    setCUrl('https://api.facturalo.pe/api/v3');
+                  }
+                }}
+                options={[
+                  { value: 'Facturalo.pe', label: 'Facturalo.pe (RENIEC / SUNAT)' },
+                  { value: 'WhatsApp API', label: 'WhatsApp API' },
+                  { value: 'Stripe', label: 'Stripe' },
+                  { value: 'SMTP', label: 'SMTP / Correo' },
+                  { value: 'Webhook', label: 'Webhook externo' },
+                  { value: 'Otro', label: 'Otro' },
+                ]}
+              />
+              <input value={cUrl} onChange={(e) => setCUrl(e.target.value)} placeholder="https://api.facturalo.pe/api/v3" className={inputCls} />
+              <input type="password" value={cKey} onChange={(e) => setCKey(e.target.value)} autoComplete="new-password" data-lpignore="true" placeholder="API Key / Token" className={inputCls} />
+              <button type="submit" className={`w-full ${primaryBtn.className}`} style={primaryBtn.style}>
+                Guardar conexión
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
