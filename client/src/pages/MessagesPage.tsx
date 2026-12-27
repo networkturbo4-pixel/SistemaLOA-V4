@@ -189,12 +189,79 @@ function getServerReactions(m: OctuviaMessage): string[] {
     .filter(Boolean);
 }
 
+function getConvDisplayName(c: OctuviaConversation): string {
+  const anyC = c as Record<string, any>;
+  return (
+    c.contact_name ||
+    anyC.contact?.name ||
+    anyC.contact?.display_name ||
+    anyC.contact?.profile_name ||
+    anyC.contact?.username ||
+    anyC.customer?.name ||
+    anyC.participant?.name ||
+    c.contact_phone ||
+    anyC.contact?.phone ||
+    anyC.contact?.phone_number ||
+    c.contact_username ||
+    c.id
+  );
+}
+
+function getConvTarget(c: OctuviaConversation): string {
+  const anyC = c as Record<string, any>;
+  return (
+    c.contact_phone ||
+    anyC.contact?.phone ||
+    anyC.contact?.phone_number ||
+    anyC.contact?.wa_id ||
+    anyC.contact?.external_id ||
+    anyC.recipient_id ||
+    c.contact_id ||
+    anyC.contact?.id ||
+    ''
+  );
+}
+
+function getConvPreview(c: OctuviaConversation): string {
+  const anyC = c as Record<string, any>;
+  if (typeof c.last_message_preview === 'string' && c.last_message_preview.trim()) {
+    return c.last_message_preview;
+  }
+  const last = anyC.last_message || anyC.latest_message;
+  if (typeof last === 'string' && last.trim()) return last;
+  if (last && typeof last === 'object') {
+    const txt = getMessageText(last as OctuviaMessage);
+    if (txt) return txt;
+  }
+  return 'Sin mensajes recientes';
+}
+
 function getMessageText(m: OctuviaMessage): string {
-  if (typeof m.text === 'string') return m.text;
+  const anyM = m as Record<string, any>;
+  if (typeof m.text === 'string' && m.text.trim()) return m.text;
   if (m.text && typeof m.text === 'object' && m.text.body) return m.text.body;
-  if (typeof m.body === 'string') return m.body;
-  if (typeof m.content === 'string') return m.content;
-  if (m.type === 'template') return `[Plantilla] ${m.template?.name || ''}`.trim();
+  if (typeof m.body === 'string' && m.body.trim()) return m.body;
+  if (typeof m.content === 'string' && m.content.trim()) return m.content;
+  if (anyM.content && typeof anyM.content === 'object') {
+    if (typeof anyM.content.text === 'string' && anyM.content.text.trim()) return anyM.content.text;
+    if (typeof anyM.content.body === 'string' && anyM.content.body.trim()) return anyM.content.body;
+    if (typeof anyM.content.caption === 'string' && anyM.content.caption.trim()) return anyM.content.caption;
+  }
+  if (anyM.payload && typeof anyM.payload === 'object') {
+    if (typeof anyM.payload.text === 'string' && anyM.payload.text.trim()) return anyM.payload.text;
+    if (typeof anyM.payload.body === 'string' && anyM.payload.body.trim()) return anyM.payload.body;
+    if (anyM.payload.interactive?.body?.text) return String(anyM.payload.interactive.body.text);
+    if (anyM.payload.button_reply?.title) return String(anyM.payload.button_reply.title);
+    if (anyM.payload.list_reply?.title) return String(anyM.payload.list_reply.title);
+  }
+  if (anyM.interactive && typeof anyM.interactive === 'object') {
+    if (anyM.interactive.body?.text) return String(anyM.interactive.body.text);
+    if (anyM.interactive.button_reply?.title) return String(anyM.interactive.button_reply.title);
+    if (anyM.interactive.list_reply?.title) return String(anyM.interactive.list_reply.title);
+  }
+  if (typeof anyM.caption === 'string' && anyM.caption.trim()) return anyM.caption;
+  if (typeof anyM.message === 'string' && anyM.message.trim()) return anyM.message;
+  if (m.type === 'template') return `[Plantilla] ${anyM.template?.name || ''}`.trim();
   if (m.type && m.type !== 'text') return `[${m.type}]`;
   return '';
 }
@@ -524,7 +591,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
     setSendingReply(true);
     try {
       const accountId = activeConv.account_id || selectedAccountId;
-      const to = activeConv.contact_phone || activeConv.contact_id || '';
+      const to = getConvTarget(activeConv);
       await octuviaApi.sendMessage({
         account_id: accountId,
         to,
@@ -1301,8 +1368,9 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
               ) : (
                 filteredConvs.map((c) => {
                   const selected = activeConv?.id === c.id;
-                  const displayName = c.contact_name || c.contact_phone || c.contact_username || c.id;
-                  const grad = getAvatarGradient(c.contact_name || c.id);
+                  const displayName = getConvDisplayName(c);
+                  const previewText = getConvPreview(c);
+                  const grad = getAvatarGradient(displayName);
                   const pKey = normalizePlatformKey(c.platform);
                   return (
                     <motion.button
@@ -1339,7 +1407,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
 
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
-                            {c.last_message_preview || 'Sin mensajes recientes'}
+                            {previewText}
                           </p>
                           <div className="flex items-center gap-1 shrink-0">
                             {typeof c.unread_count === 'number' && c.unread_count > 0 && (
@@ -1407,10 +1475,10 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                     </div>
                     <div className="min-w-0">
                       <p className="text-[14px] font-semibold text-[var(--loa-text)] truncate">
-                        {activeConv.contact_name || activeConv.contact_phone || activeConv.id}
+                        {getConvDisplayName(activeConv)}
                       </p>
                       <p className="text-[11.5px] text-[var(--loa-text-muted)] truncate">
-                        {platformLabel(activeConv.platform)} · {activeConv.contact_phone || activeConv.contact_id || activeConv.id}
+                        {platformLabel(activeConv.platform)} · {getConvTarget(activeConv) || activeConv.id}
                       </p>
                     </div>
                   </div>
