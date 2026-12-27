@@ -45,6 +45,8 @@ import {
   CheckSquare,
   SmilePlus,
   MapPin,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { useAuth } from '../context/AuthContext';
@@ -145,8 +147,17 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+function getDocBadgeMeta(filename?: string): { ext: string; cls: string } {
+  const ext = (filename || '').split('.').pop()?.toUpperCase().slice(0, 4) || 'DOC';
+  if (ext === 'PDF') return { ext, cls: 'bg-rose-500/12 text-rose-600 dark:text-rose-400' };
+  if (['XLS', 'XLSX', 'CSV'].includes(ext)) return { ext, cls: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400' };
+  if (['DOC', 'DOCX', 'TXT'].includes(ext)) return { ext, cls: 'bg-blue-500/12 text-blue-600 dark:text-blue-400' };
+  if (['ZIP', 'RAR', '7Z'].includes(ext)) return { ext, cls: 'bg-amber-500/12 text-amber-600 dark:text-amber-400' };
+  return { ext, cls: 'bg-violet-500/12 text-violet-600 dark:text-violet-400' };
+}
+
 function getMessageMediaInfo(m: OctuviaMessage): {
-  kind: 'image' | 'video' | 'audio' | 'document' | 'location' | null;
+  kind: 'image' | 'video' | 'audio' | 'document' | 'sticker' | 'location' | null;
   url?: string;
   mediaId?: string;
   filename?: string;
@@ -165,7 +176,7 @@ function getMessageMediaInfo(m: OctuviaMessage): {
       locationAddress: m.location?.address,
     };
   }
-  const mediaObj = m.image || m.video || m.audio || m.document || m.media || {};
+  const mediaObj = m.sticker || m.image || m.video || m.audio || m.document || m.media || {};
   const mediaId = mediaObj?.id || m.media_id || undefined;
   const url =
     m.media_url ||
@@ -174,6 +185,7 @@ function getMessageMediaInfo(m: OctuviaMessage): {
     (mediaId ? `/api/octuvia/media/${encodeURIComponent(String(mediaId))}` : undefined);
   const filename = mediaObj?.filename || m.filename || undefined;
 
+  if (t === 'sticker' || m.sticker) return { kind: 'sticker', url, mediaId, filename: filename || 'sticker.webp' };
   if (t === 'image' || m.image) return { kind: 'image', url, mediaId, filename: filename || 'imagen.jpg' };
   if (t === 'video' || m.video) return { kind: 'video', url, mediaId, filename: filename || 'video.mp4' };
   if (t === 'audio' || t === 'voice' || m.audio) return { kind: 'audio', url, mediaId, filename: filename || 'audio.ogg' };
@@ -329,6 +341,14 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
   const [forwarding, setForwarding] = useState(false);
   const [localReactions, setLocalReactions] = useState<Record<string, string[]>>({});
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [browserNotifEnabled, setBrowserNotifEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('loa_msg_browser_notif') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const seenConvTimesRef = useRef<Record<string, string> | null>(null);
   const [directModal, setDirectModal] = useState(false);
   const [dmTo, setDmTo] = useState('');
   const [dmType, setDmType] = useState('text');
@@ -608,19 +628,96 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
     }
   };
 
-  const handleSendFile = async (file: File, kind: 'document' | 'image' | 'video') => {
+  const toggleBrowserNotif = async () => {
+    if (browserNotifEnabled) {
+      setBrowserNotifEnabled(false);
+      try {
+        localStorage.setItem('loa_msg_browser_notif', '0');
+      } catch {}
+      showToast('Notificaciones del navegador desactivadas', 'info');
+      return;
+    }
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showToast('Tu navegador no soporta notificaciones de escritorio', 'warning');
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      perm = await Notification.requestPermission();
+    }
+    if (perm !== 'granted') {
+      showToast('Permiso de notificaciones denegado en el navegador', 'warning');
+      return;
+    }
+    setBrowserNotifEnabled(true);
+    try {
+      localStorage.setItem('loa_msg_browser_notif', '1');
+    } catch {}
+    showToast('Notificaciones del navegador activadas', 'success');
+  };
+
+  useEffect(() => {
+    if (!status?.configured || !browserNotifEnabled) return;
+    if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+      return;
+    }
+
+    const checkIncoming = async () => {
+      try {
+        const res = await octuviaApi.listConversations({ limit: 50 });
+        const list = extractList<OctuviaConversation>(res);
+        const nextMap: Record<string, string> = {};
+        for (const c of list) {
+          nextMap[c.id] = c.last_message_at || c.updated_at || '';
+        }
+
+        if (seenConvTimesRef.current === null) {
+          seenConvTimesRef.current = nextMap;
+          return;
+        }
+
+        for (const c of list) {
+          const prevTs = seenConvTimesRef.current[c.id];
+          const currTs = nextMap[c.id];
+          const isNewer = currTs && currTs !== prevTs;
+          const isUnread = typeof c.unread_count === 'number' && c.unread_count > 0;
+          if (isNewer && (isUnread || document.hidden || activeConv?.id !== c.id)) {
+            const title = getConvDisplayName(c);
+            const body = getConvPreview(c);
+            try {
+              const n = new Notification(title, {
+                body,
+                tag: `octuvia-${c.id}`,
+              });
+              n.onclick = () => {
+                window.focus();
+                void loadThread(c);
+              };
+            } catch {}
+          }
+        }
+        seenConvTimesRef.current = nextMap;
+      } catch {}
+    };
+
+    void checkIncoming();
+    const interval = window.setInterval(checkIncoming, 15000);
+    return () => window.clearInterval(interval);
+  }, [status?.configured, browserNotifEnabled, activeConv?.id, loadThread]);
+
+  const handleSendFile = async (file: File, kind: 'document' | 'image' | 'video' | 'sticker') => {
     if (!activeConv || composerMode === 'bot') return;
     try {
       const fileBase64 = await blobToBase64(file);
       const uploaded = await octuviaApi.uploadMedia({
         fileBase64,
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: file.type || (kind === 'sticker' ? 'image/webp' : 'application/octet-stream'),
         filename: file.name,
       });
       const mediaId = uploaded?.id || uploaded?.data?.id || uploaded?.media_id;
       const mediaLink = uploaded?.url || uploaded?.data?.url;
       const accountId = activeConv.account_id || selectedAccountId;
-      const to = activeConv.contact_phone || activeConv.contact_id || '';
+      const to = getConvTarget(activeConv);
       const mediaPayload = mediaId
         ? { id: mediaId, ...(kind === 'document' ? { filename: file.name } : {}) }
         : mediaLink
@@ -635,7 +732,15 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
         type: kind,
         [kind]: mediaPayload,
       });
-      showToast(`${kind === 'document' ? 'Documento' : kind === 'video' ? 'Video' : 'Imagen'} enviado`, 'success');
+      const label =
+        kind === 'document'
+          ? 'Documento'
+          : kind === 'video'
+          ? 'Video'
+          : kind === 'sticker'
+          ? 'Sticker'
+          : 'Imagen';
+      showToast(`${label} enviado`, 'success');
       await loadThread(activeConv);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'No se pudo enviar el archivo', 'error');
@@ -1324,6 +1429,19 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                 </div>
                 <button
                   type="button"
+                  onClick={() => void toggleBrowserNotif()}
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
+                    browserNotifEnabled
+                      ? 'border-[var(--loa-accent)]/40 bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
+                      : 'border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)]'
+                  }`}
+                  title={browserNotifEnabled ? 'Desactivar notificaciones del navegador' : 'Activar notificaciones del navegador'}
+                  aria-label={browserNotifEnabled ? 'Desactivar notificaciones del navegador' : 'Activar notificaciones del navegador'}
+                >
+                  {browserNotifEnabled ? <Bell size={15} /> : <BellOff size={15} />}
+                </button>
+                <button
+                  type="button"
                   onClick={loadConversations}
                   className="w-9 h-9 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] flex items-center justify-center cursor-pointer shrink-0"
                   title="Actualizar"
@@ -1752,75 +1870,155 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                               </div>
                             )}
 
-                            {/* Burbuja */}
-                            <div className="relative max-w-[78%] flex flex-col">
-                              <div className={`px-3.5 py-2 text-[13.5px] space-y-1.5 ${getBubbleClasses(isOut)}`}>
-                                {/* Contenido multimedia enriquecido */}
-                                {media.kind === 'image' && media.url && (
-                                  <a href={media.url} target="_blank" rel="noreferrer" className="block rounded-xl overflow-hidden border border-black/10">
-                                    <img src={media.url} alt={media.filename || 'imagen'} className="max-h-60 w-auto object-cover" />
-                                  </a>
-                                )}
-                                {media.kind === 'video' && media.url && (
-                                  <video controls src={media.url} className="max-h-60 rounded-xl w-full" />
-                                )}
-                                {media.kind === 'audio' && media.url && (
-                                  <audio controls src={media.url} className="max-w-[240px] h-9" />
-                                )}
-                                {media.kind === 'document' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDownloadMedia(m)}
-                                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 transition-colors cursor-pointer text-left"
-                                  >
-                                    <FileText size={16} className="shrink-0" />
-                                    <span className="text-[12.5px] font-medium truncate flex-1">{media.filename || 'Documento'}</span>
-                                    <Download size={14} className="shrink-0 opacity-75" />
-                                  </button>
-                                )}
-                                {media.kind === 'location' && (
-                                  <a
-                                    href={`https://maps.google.com/?q=${media.lat || 0},${media.lng || 0}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 transition-colors"
-                                  >
-                                    <MapPin size={16} className="text-amber-500 shrink-0" />
-                                    <div className="min-w-0">
-                                      <p className="text-[12.5px] font-semibold truncate">{media.locationName || 'Ubicación compartida'}</p>
-                                      <p className="text-[11px] opacity-75 truncate">{media.locationAddress || `${media.lat}, ${media.lng}`}</p>
+                            {/* Contenido suelto (imagen/video/sticker/documento en card moderno) o burbuja solo para texto/audio/ubicación */}
+                            {(() => {
+                              const rawTxt = getMessageText(m);
+                              const isPlaceholder =
+                                !rawTxt || /^\[(image|video|document|sticker|audio|voice)\]$/i.test(rawTxt.trim());
+                              const isStandalone =
+                                (media.kind === 'image' && Boolean(media.url)) ||
+                                (media.kind === 'video' && Boolean(media.url)) ||
+                                (media.kind === 'sticker' && Boolean(media.url)) ||
+                                media.kind === 'document';
+                              const docMeta = getDocBadgeMeta(media.filename);
+
+                              return (
+                                <div className={`relative max-w-[78%] flex flex-col gap-1.5 ${isOut ? 'items-end' : 'items-start'}`}>
+                                  {/* STICKER suelto sin fondo ni borde */}
+                                  {media.kind === 'sticker' && media.url && (
+                                    <div className="relative flex flex-col gap-1">
+                                      <img
+                                        src={media.url}
+                                        alt="Sticker"
+                                        className="max-w-[164px] max-h-[164px] object-contain drop-shadow-sm select-none"
+                                      />
+                                      <div className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[var(--loa-surface)]/85 border border-[var(--loa-border)] text-[var(--loa-text-muted)] w-fit ${isOut ? 'self-end' : 'self-start'}`}>
+                                        {isPinned && <Pin size={9} className="rotate-45 text-[var(--loa-accent)]" />}
+                                        <span>{formatShortTime(m.created_at)}</span>
+                                        {isOut && <CheckCheck size={11} className="opacity-80" />}
+                                      </div>
                                     </div>
-                                  </a>
-                                )}
+                                  )}
 
-                                {getMessageText(m) && (
-                                  <p className="whitespace-pre-wrap break-words leading-relaxed">{getMessageText(m)}</p>
-                                )}
-
-                                <div className="flex items-center justify-end gap-1.5 text-[10.5px] opacity-75">
-                                  {isPinned && <Pin size={10} className="rotate-45 text-[var(--loa-accent)]" />}
-                                  <span>{formatShortTime(m.created_at)}</span>
-                                  {isOut && <CheckCheck size={12} className="opacity-80" />}
-                                </div>
-                              </div>
-
-                              {/* Reacciones debajo de la burbuja */}
-                              {mergedReactions.length > 0 && (
-                                <div className={`flex flex-wrap gap-1 -mt-1.5 z-10 ${isOut ? 'justify-end pr-2' : 'justify-start pl-2'}`}>
-                                  {mergedReactions.map((emoji) => (
-                                    <button
-                                      key={emoji}
-                                      type="button"
-                                      onClick={() => handleRemoveReaction(m.id, emoji)}
-                                      className="px-1.5 py-0.5 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-xs text-[12px] leading-none hover:scale-110 transition-transform cursor-pointer"
-                                      title="Quitar reacción"
+                                  {/* IMAGEN suelta fuera de la burbuja */}
+                                  {media.kind === 'image' && media.url && (
+                                    <a
+                                      href={media.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="relative block rounded-2xl overflow-hidden border border-[var(--loa-border)] shadow-sm bg-[var(--loa-surface)]"
                                     >
-                                      {emoji}
+                                      <img
+                                        src={media.url}
+                                        alt={media.filename || 'imagen'}
+                                        className="max-h-72 max-w-[300px] w-auto object-cover block"
+                                      />
+                                      {isPlaceholder && (
+                                        <span className="absolute bottom-2 right-2 flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-xs text-white">
+                                          {isPinned && <Pin size={9} className="rotate-45 text-amber-300" />}
+                                          <span>{formatShortTime(m.created_at)}</span>
+                                          {isOut && <CheckCheck size={11} />}
+                                        </span>
+                                      )}
+                                    </a>
+                                  )}
+
+                                  {/* VIDEO suelto fuera de la burbuja */}
+                                  {media.kind === 'video' && media.url && (
+                                    <div className="relative rounded-2xl overflow-hidden border border-[var(--loa-border)] shadow-sm bg-black max-w-[320px]">
+                                      <video controls src={media.url} className="max-h-72 w-full block" />
+                                      {isPlaceholder && (
+                                        <div className="flex items-center justify-end gap-1 text-[10px] px-2.5 py-1 bg-[var(--loa-surface)] text-[var(--loa-text-muted)] border-t border-[var(--loa-border)]">
+                                          {isPinned && <Pin size={9} className="rotate-45 text-[var(--loa-accent)]" />}
+                                          <span>{formatShortTime(m.created_at)}</span>
+                                          {isOut && <CheckCheck size={11} />}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* DOCUMENTO en card moderno suelto */}
+                                  {media.kind === 'document' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDownloadMedia(m)}
+                                      className="min-w-[235px] max-w-[305px] p-3 rounded-2xl bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-xs hover:shadow-md hover:border-[var(--loa-border-strong)] transition-all flex items-center gap-3 text-left cursor-pointer"
+                                    >
+                                      <div className={`w-11 h-11 rounded-xl shrink-0 flex flex-col items-center justify-center ${docMeta.cls}`}>
+                                        <FileText size={16} strokeWidth={1.85} />
+                                        <span className="text-[8.5px] font-bold tracking-wide leading-none mt-0.5">
+                                          {docMeta.ext}
+                                        </span>
+                                      </div>
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <p className="text-[13px] font-semibold text-[var(--loa-text)] truncate">
+                                          {media.filename || 'Documento'}
+                                        </p>
+                                        <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--loa-text-muted)]">
+                                          <span>{docMeta.ext}</span>
+                                          <span>·</span>
+                                          <span>{formatShortTime(m.created_at)}</span>
+                                          {isPinned && <Pin size={9} className="rotate-45 text-[var(--loa-accent)]" />}
+                                        </div>
+                                      </div>
+                                      <span className="w-8 h-8 rounded-full bg-[var(--loa-surface-muted)] hover:bg-[var(--loa-accent-soft)] text-[var(--loa-text-secondary)] hover:text-[var(--loa-accent)] flex items-center justify-center shrink-0 transition-colors">
+                                        <Download size={14} />
+                                      </span>
                                     </button>
-                                  ))}
+                                  )}
+
+                                  {/* Burbuja solo para texto, audio, ubicación o caption real */}
+                                  {(!isStandalone || !isPlaceholder) && (
+                                    <div className={`px-3.5 py-2 text-[13.5px] space-y-1.5 ${getBubbleClasses(isOut)}`}>
+                                      {media.kind === 'audio' && media.url && (
+                                        <audio controls src={media.url} className="max-w-[240px] h-9" />
+                                      )}
+                                      {media.kind === 'location' && (
+                                        <a
+                                          href={`https://maps.google.com/?q=${media.lat || 0},${media.lng || 0}`}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 transition-colors"
+                                        >
+                                          <MapPin size={16} className="text-amber-500 shrink-0" />
+                                          <div className="min-w-0">
+                                            <p className="text-[12.5px] font-semibold truncate">{media.locationName || 'Ubicación compartida'}</p>
+                                            <p className="text-[11px] opacity-75 truncate">{media.locationAddress || `${media.lat}, ${media.lng}`}</p>
+                                          </div>
+                                        </a>
+                                      )}
+
+                                      {!isPlaceholder && (
+                                        <p className="whitespace-pre-wrap break-words leading-relaxed">{rawTxt}</p>
+                                      )}
+
+                                      <div className="flex items-center justify-end gap-1.5 text-[10.5px] opacity-75">
+                                        {isPinned && <Pin size={10} className="rotate-45 text-[var(--loa-accent)]" />}
+                                        <span>{formatShortTime(m.created_at)}</span>
+                                        {isOut && <CheckCheck size={12} className="opacity-80" />}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* Reacciones debajo del contenido */}
+                                  {mergedReactions.length > 0 && (
+                                    <div className={`flex flex-wrap gap-1 -mt-2 z-10 ${isOut ? 'justify-end pr-2' : 'justify-start pl-2'}`}>
+                                      {mergedReactions.map((emoji) => (
+                                        <button
+                                          key={emoji}
+                                          type="button"
+                                          onClick={() => handleRemoveReaction(m.id, emoji)}
+                                          className="px-1.5 py-0.5 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-xs text-[12px] leading-none hover:scale-110 transition-transform cursor-pointer"
+                                          title="Quitar reacción"
+                                        >
+                                          {emoji}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
-                            </div>
+                              );
+                            })()}
 
                             {/* Botones hover para mensajes entrantes */}
                             {!isOut && !selectionMode && (
@@ -2746,7 +2944,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
               </button>
             )}
 
-            {['image', 'document', 'video', 'audio'].includes(getMessageMediaInfo(contextMenu.msg).kind || '') && (
+            {['image', 'document', 'video', 'audio', 'sticker'].includes(getMessageMediaInfo(contextMenu.msg).kind || '') && (
               <button
                 type="button"
                 onClick={() => handleDownloadMedia(contextMenu.msg)}
