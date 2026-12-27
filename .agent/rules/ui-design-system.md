@@ -21,6 +21,7 @@ Este documento define las reglas **obligatorias** que debe cumplir **cualquier n
 5. **Móvil (`< lg`):**
    - **Prohibido** botón hamburguesa (`≡`) en la parte superior. El contenido inicia arriba limpio (`pt-4`).
    - Navegación inferior fija tipo **cápsula flotante** (`rounded-full`) + **cápsula circular `+`** a la derecha que abre el off-canvas lateral.
+   - **Límite en navbar móvil:** la cápsula inferior solo muestra **4 íconos** principales (filtrados por permisos RBAC, `.slice(0, 4)`). El **sidebar** (desktop y off-canvas móvil) muestra **siempre todos los menús completos** autorizados para el usuario.
    - El off-canvas móvil **siempre** debe tener fondo sólido (`bg-[var(--loa-surface)]`) y **sin `overflow-hidden`** en el wrapper cuando contenga popovers.
    - Las barras de pestañas en móvil deben ir en **una sola fila horizontal deslizable** (`flex-nowrap overflow-x-auto no-scrollbar`) y `lg:flex-wrap` en escritorio.
 6. **Barras de acción *Guardar cambios*:**

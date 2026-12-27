@@ -41,7 +41,7 @@ function matchPublicRoute(): { kind: 'receipt' | 'contract' | 'act'; id: string 
 
 export function App() {
   const publicRoute = matchPublicRoute();
-  const { user, loading, logout, refreshUser } = useAuth();
+  const { user, loading, logout, refreshUser, hasPermission } = useAuth();
   const { replaceDesign } = useDesign();
   const [page, setPage] = useState<NavPage>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -160,6 +160,58 @@ export function App() {
     await handleSaveSettings({ pauseNotifications: !settings?.pauseNotifications });
   };
 
+  const canViewSettings =
+    hasPermission('config.ver') ||
+    hasPermission('config.empresa') ||
+    hasPermission('config.personalizacion') ||
+    hasPermission('usuarios.ver') ||
+    hasPermission('roles.gestionar') ||
+    hasPermission('api.gestionar') ||
+    hasPermission('backups.gestionar');
+
+  const mobileNavItems = (
+    [
+      { key: 'dashboard', label: 'Inicio', icon: LayoutDashboard, show: true },
+      {
+        key: 'messages',
+        label: 'Mensajes',
+        icon: MessageSquare,
+        show:
+          hasPermission('mensajes.ver') ||
+          hasPermission('mensajes.enviar') ||
+          hasPermission('mensajes.gestionar') ||
+          hasPermission('api.gestionar'),
+      },
+      {
+        key: 'clients',
+        label: 'Clientes',
+        icon: Users,
+        show: hasPermission('clientes.ver') || hasPermission('clientes.crear'),
+      },
+      {
+        key: 'services',
+        label: 'Servicios',
+        icon: Package,
+        show: hasPermission('servicios.ver') || hasPermission('servicios.crear'),
+      },
+      {
+        key: 'installations',
+        label: 'Actas',
+        icon: FileCheck2,
+        show: hasPermission('actas.ver') || hasPermission('actas.crear'),
+      },
+      {
+        key: 'inventory',
+        label: 'Inventario',
+        icon: Boxes,
+        show: hasPermission('inventario.ver') || hasPermission('inventario.crear'),
+      },
+      { key: 'settings', label: 'Config', icon: Settings, show: canViewSettings },
+    ] as const
+  )
+    .filter((item) => item.show)
+    .slice(0, 4);
+
   return (
     <div className="h-screen flex bg-[var(--loa-bg)] overflow-hidden">
       <Sidebar
@@ -214,17 +266,7 @@ export function App() {
         {/* Navbar móvil inferior tipo cápsula flotante + botón + flotante a la derecha */}
         <div className="lg:hidden fixed bottom-4 left-4 right-4 z-30 flex items-center justify-between gap-3 pointer-events-none">
           <nav className="pointer-events-auto flex-1 max-w-[360px] flex items-center gap-1 p-1.5 rounded-full bg-[var(--loa-surface)]/95 backdrop-blur-xl border border-[var(--loa-border)] shadow-[var(--loa-shadow-popover)]">
-            {(
-              [
-                { key: 'dashboard', label: 'Inicio', icon: LayoutDashboard },
-                { key: 'messages', label: 'Mensajes', icon: MessageSquare },
-                { key: 'clients', label: 'Clientes', icon: Users },
-                { key: 'services', label: 'Servicios', icon: Package },
-                { key: 'installations', label: 'Actas', icon: FileCheck2 },
-                { key: 'inventory', label: 'Inventario', icon: Boxes },
-                { key: 'settings', label: 'Config', icon: Settings },
-              ] as const
-            ).map((item) => {
+            {mobileNavItems.map((item) => {
               const Icon = item.icon;
               const active = page === item.key;
               return (

@@ -37,6 +37,8 @@ import {
   Unlock,
   Paperclip,
   ArrowLeft,
+  User as UserIcon,
+  Inbox,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { useAuth } from '../context/AuthContext';
@@ -51,6 +53,74 @@ import {
 } from '../components/octuvia/OctuviaApi';
 
 type MsgTab = 'inbox' | 'accounts' | 'templates' | 'social' | 'leads' | 'posts' | 'webhooks';
+type ChannelFilter = 'all' | 'whatsapp' | 'whatsapp_2' | 'facebook' | 'instagram' | 'tiktok';
+
+const AVATAR_GRADIENTS = [
+  'from-emerald-500 to-teal-600',
+  'from-sky-500 to-blue-600',
+  'from-violet-500 to-purple-600',
+  'from-rose-500 to-pink-600',
+  'from-amber-500 to-orange-600',
+  'from-indigo-500 to-cyan-600',
+];
+
+function getAvatarGradient(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+}
+
+function normalizePlatformKey(p?: string): 'whatsapp' | 'facebook' | 'instagram' | 'tiktok' | 'other' {
+  const s = (p || '').toLowerCase();
+  if (s.includes('whatsapp')) return 'whatsapp';
+  if (s.includes('instagram')) return 'instagram';
+  if (s.includes('facebook') || s.includes('messenger')) return 'facebook';
+  if (s.includes('tiktok')) return 'tiktok';
+  return 'other';
+}
+
+function ChannelIcon({ channel, size = 14 }: { channel: ChannelFilter | 'other'; size?: number }) {
+  if (channel === 'whatsapp' || channel === 'whatsapp_2') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38c1.45.79 3.08 1.21 4.79 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.07c-.24.68-1.42 1.3-1.96 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.2-1.18-1.57-1.18-2.99 0-1.42.75-2.12 1.01-2.41.27-.29.58-.36.77-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2 .89 2.15.07.14.12.31.02.5-.1.19-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.59.17.29.75 1.24 1.61 2 1.1.98 2.03 1.29 2.32 1.43.29.14.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.14.27.1 1.69.8 1.98.94.29.14.48.22.55.34.07.12.07.69-.17 1.37z" />
+      </svg>
+    );
+  }
+  if (channel === 'facebook') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.12 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.51 1.49-3.89 3.78-3.89 1.09 0 2.24.19 2.24.19v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.78l-.44 2.89h-2.34v6.99C18.34 21.12 22 16.99 22 12z" />
+      </svg>
+    );
+  }
+  if (channel === 'instagram') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M7.8 2h8.4C19.4 2 22 4.6 22 7.8v8.4a5.8 5.8 0 0 1-5.8 5.8H7.8C4.6 22 2 19.4 2 16.2V7.8A5.8 5.8 0 0 1 7.8 2zm-.2 2A3.6 3.6 0 0 0 4 7.6v8.8C4 18.39 5.61 20 7.6 20h8.8a3.6 3.6 0 0 0 3.6-3.6V7.6C20 5.61 18.39 4 16.4 4H7.6zm9.65 1.5a1.25 1.25 0 0 1 1.25 1.25A1.25 1.25 0 0 1 17.25 8 1.25 1.25 0 0 1 16 6.75a1.25 1.25 0 0 1 1.25-1.25zM12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3z" />
+      </svg>
+    );
+  }
+  if (channel === 'tiktok') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15.3 6.34 6.34 0 0 0 9.49 21.6a6.34 6.34 0 0 0 6.34-6.34V8.81a8.21 8.21 0 0 0 4.76 1.52v-3.4a4.85 4.85 0 0 1-1-.24z" />
+      </svg>
+    );
+  }
+  return <Inbox size={size} />;
+}
+
+function getChannelBadgeStyle(p?: string): string {
+  const key = normalizePlatformKey(p);
+  if (key === 'whatsapp') return 'bg-[#25D366] text-white';
+  if (key === 'facebook') return 'bg-[#1877F2] text-white';
+  if (key === 'instagram') return 'bg-gradient-to-br from-[#F58529] via-[#DD2A7B] to-[#8134AF] text-white';
+  if (key === 'tiktok') return 'bg-[#111318] text-white dark:bg-white dark:text-[#111318]';
+  return 'bg-[var(--loa-accent)] text-white';
+}
 
 interface MessagesPageProps {
   onGoToSettings?: () => void;
@@ -88,7 +158,8 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
   const canSend = hasPermission('mensajes.enviar') || hasPermission('mensajes.gestionar') || hasPermission('api.gestionar');
   const canManage = hasPermission('mensajes.gestionar') || hasPermission('api.gestionar');
 
-  const [tab, setTab] = useState<MsgTab>('inbox');
+  const [tab] = useState<MsgTab>('inbox');
+  const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
   const [status, setStatus] = useState<OctuviaStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
@@ -706,17 +777,88 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
     );
   }
 
-  const tabs: { key: MsgTab; label: string; icon: typeof MessageSquare }[] = [
-    { key: 'inbox', label: 'Bandeja', icon: MessageSquare },
-    { key: 'accounts', label: 'Cuentas', icon: Link2 },
-    { key: 'templates', label: 'Plantillas', icon: FileText },
-    { key: 'social', label: 'Comentarios', icon: MessageCircle },
-    { key: 'leads', label: 'Leads & CAPI', icon: TrendingUp },
-    { key: 'posts', label: 'Publicaciones', icon: Share2 },
-    { key: 'webhooks', label: 'Webhooks', icon: Webhook },
+  // Estilos dinámicos de tarjetas de chat, avatares y fondo según design.chatStyle
+  const isWorkspaceStyle = design.chatStyle === 'workspace';
+  const isIosStyle = design.chatStyle === 'ios';
+  const isWhatsappStyle = design.chatStyle === 'whatsapp';
+  const isTelegramStyle = design.chatStyle === 'telegram';
+  const isMessengerStyle = design.chatStyle === 'messenger';
+  const isModernSaasStyle = design.chatStyle === 'modern-saas';
+
+  const avatarShapeClass = isWorkspaceStyle ? 'rounded-xl' : 'rounded-full';
+
+  const getChatCardClasses = (selected: boolean) => {
+    if (isWorkspaceStyle) {
+      return selected
+        ? 'bg-[var(--loa-surface)] border border-[var(--loa-border)] border-l-[3px] border-l-[#4C1D95] shadow-sm'
+        : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] border-l-[3px] border-l-transparent hover:border-l-[var(--loa-border-strong)] hover:bg-[var(--loa-surface-hover)]';
+    }
+    if (isIosStyle) {
+      return selected
+        ? 'bg-[#007AFF]/12 border border-[#007AFF]/35 shadow-sm rounded-[18px]'
+        : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-muted)]/70 rounded-[18px]';
+    }
+    if (isTelegramStyle) {
+      return selected
+        ? 'bg-[#2AABEE]/14 border border-[#2AABEE]/40 shadow-sm rounded-2xl'
+        : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[#2AABEE]/5 rounded-2xl';
+    }
+    if (isMessengerStyle) {
+      return selected
+        ? 'bg-gradient-to-r from-[#0084FF]/12 to-[#A033FF]/12 border border-[#7C3AED]/30 shadow-sm rounded-2xl'
+        : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] rounded-2xl';
+    }
+    if (isModernSaasStyle) {
+      return selected
+        ? 'bg-[var(--loa-surface-muted)] border border-[var(--loa-text)]/20 shadow-xs rounded-xl'
+        : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:border-[var(--loa-border-strong)] rounded-xl';
+    }
+    // whatsapp (default)
+    return selected
+      ? 'bg-[#25D366]/12 border border-[#25D366]/40 shadow-sm rounded-2xl'
+      : 'bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] rounded-2xl';
+  };
+
+  const threadSurfaceStyle: React.CSSProperties | undefined = isWhatsappStyle
+    ? {
+        backgroundImage: 'radial-gradient(rgba(120,113,108,0.12) 1px, transparent 1px)',
+        backgroundSize: '16px 16px',
+      }
+    : isTelegramStyle
+    ? {
+        backgroundImage: 'radial-gradient(rgba(42,171,238,0.16) 1px, transparent 1px)',
+        backgroundSize: '18px 18px',
+      }
+    : undefined;
+
+  const waAccounts = accounts.filter((a) => normalizePlatformKey(a.platform) === 'whatsapp');
+
+  const channelTabs: { key: ChannelFilter; label: string; activeColor: string; iconColor: string }[] = [
+    { key: 'all', label: 'Todos', activeColor: 'bg-[var(--loa-text)] text-[var(--loa-surface)]', iconColor: 'text-[var(--loa-text-secondary)]' },
+    { key: 'whatsapp', label: 'WhatsApp', activeColor: 'bg-[#25D366] text-white', iconColor: 'text-[#25D366]' },
+    { key: 'whatsapp_2', label: 'WhatsApp 2', activeColor: 'bg-[#128C7E] text-white', iconColor: 'text-[#128C7E]' },
+    { key: 'facebook', label: 'Facebook', activeColor: 'bg-[#1877F2] text-white', iconColor: 'text-[#1877F2]' },
+    { key: 'instagram', label: 'Instagram', activeColor: 'bg-gradient-to-r from-[#F58529] via-[#DD2A7B] to-[#8134AF] text-white', iconColor: 'text-[#E1306C]' },
+    { key: 'tiktok', label: 'TikTok', activeColor: 'bg-[#111318] text-white dark:bg-white dark:text-[#111318]', iconColor: 'text-[var(--loa-text)]' },
   ];
 
   const filteredConvs = conversations.filter((c) => {
+    const pKey = normalizePlatformKey(c.platform);
+    if (channelFilter === 'whatsapp') {
+      if (pKey !== 'whatsapp') return false;
+      if (waAccounts.length >= 2 && c.account_id && c.account_id !== waAccounts[0].id) return false;
+    } else if (channelFilter === 'whatsapp_2') {
+      if (pKey !== 'whatsapp') return false;
+      if (waAccounts.length >= 2) {
+        if (c.account_id !== waAccounts[1].id) return false;
+      } else {
+        // Sin segundo canal de WhatsApp conectado todavía
+        return false;
+      }
+    } else if (channelFilter !== 'all' && pKey !== channelFilter) {
+      return false;
+    }
+
     if (!convSearch.trim()) return true;
     const q = convSearch.toLowerCase();
     return (
@@ -729,67 +871,40 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
 
   return (
     <div className="space-y-4">
-      {/* Barra de pestañas horizontal deslizable en móvil */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                className={`relative shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'text-[var(--loa-text)]'
-                    : 'text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="octuvia-tab-pill"
-                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
-                    className="absolute inset-0 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-xs"
-                  />
-                )}
-                <Icon size={14} className="relative z-10" />
-                <span className="relative z-10 whitespace-nowrap">{t.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {accounts.length > 0 && (
-            <div className="w-full sm:w-[220px]">
-              <CustomSelect
-                value={selectedAccountId}
-                onChange={setSelectedAccountId}
-                options={[
-                  { value: '', label: 'Todas las cuentas' },
-                  ...accounts.map((a) => ({
-                    value: a.id,
-                    label: `${platformLabel(a.platform)} · ${a.display_name || a.name || a.phone_number || a.id.slice(0, 10)}`,
-                  })),
-                ]}
-              />
-            </div>
-          )}
-          <span className={getBadgeClasses('mint')}>
-            Octuvia
-          </span>
-        </div>
-      </div>
-
       {/* =========================================
-          TAB 1: BANDEJA / CONVERSACIONES
+          TAB 1: BANDEJA / CONVERSACIONES (sin pestañas arriba)
           ========================================= */}
       {tab === 'inbox' && (
-        <div className="loa-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[620px]">
-          {/* Lista de conversaciones */}
-          <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--loa-border)] flex flex-col min-w-0 ${activeConv ? 'hidden lg:flex' : 'flex'}`}>
-            <div className="p-3 border-b border-[var(--loa-border)] space-y-2">
+        <div className="loa-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[calc(100dvh-110px)] lg:min-h-[680px]">
+          {/* Columna izquierda: canales/redes + buscador + cards modernos */}
+          <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--loa-border)] flex flex-col min-w-0 bg-[var(--loa-bg)]/35 ${activeConv ? 'hidden lg:flex' : 'flex'}`}>
+            {/* Pestañas de redes / canales en la columna izquierda */}
+            <div className="px-3 pt-3 pb-2 border-b border-[var(--loa-border)] bg-[var(--loa-surface)]">
+              <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar pb-0.5">
+                {channelTabs.map((ch) => {
+                  const active = channelFilter === ch.key;
+                  return (
+                    <button
+                      key={ch.key}
+                      type="button"
+                      onClick={() => setChannelFilter(ch.key)}
+                      className={`relative shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer border ${
+                        active
+                          ? `${ch.activeColor} border-transparent shadow-xs`
+                          : 'bg-[var(--loa-surface-muted)]/60 border-[var(--loa-border)] text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)]'
+                      }`}
+                    >
+                      <span className={active ? 'text-current' : ch.iconColor}>
+                        <ChannelIcon channel={ch.key} size={13} />
+                      </span>
+                      <span className="whitespace-nowrap">{ch.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-3 border-b border-[var(--loa-border)] bg-[var(--loa-surface)] space-y-2">
               <div className="relative">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)]" />
                 <input
@@ -833,57 +948,93 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-[var(--loa-border)] max-h-[540px]">
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-2 max-h-[580px]">
               {loadingConvs && conversations.length === 0 ? (
                 <div className="py-12 flex items-center justify-center text-[var(--loa-text-muted)]">
                   <Loader2 size={18} className="animate-spin" />
                 </div>
               ) : filteredConvs.length === 0 ? (
-                <div className="py-12 px-4 text-center space-y-1.5">
-                  <MessageSquare size={22} className="mx-auto text-[var(--loa-text-muted)]" />
-                  <p className="text-[13px] font-medium text-[var(--loa-text)]">Sin conversaciones</p>
+                <div className="loa-card py-10 px-4 text-center space-y-1.5 border-dashed">
+                  <div className="w-10 h-10 rounded-full bg-[var(--loa-surface-muted)] flex items-center justify-center mx-auto text-[var(--loa-text-muted)]">
+                    <ChannelIcon channel={channelFilter} size={18} />
+                  </div>
+                  <p className="text-[13px] font-medium text-[var(--loa-text)]">
+                    Sin conversaciones{channelFilter !== 'all' ? ` en ${channelTabs.find((x) => x.key === channelFilter)?.label}` : ''}
+                  </p>
                   <p className="text-[12px] text-[var(--loa-text-muted)]">
-                    Conecta un canal o envía un mensaje nuevo.
+                    {channelFilter === 'whatsapp_2'
+                      ? 'Conecta un segundo número de WhatsApp o cambia de canal.'
+                      : 'Conecta este canal o inicia un nuevo chat.'}
                   </p>
                 </div>
               ) : (
                 filteredConvs.map((c) => {
                   const selected = activeConv?.id === c.id;
+                  const displayName = c.contact_name || c.contact_phone || c.contact_username || c.id;
+                  const grad = getAvatarGradient(c.contact_name || c.id);
+                  const pKey = normalizePlatformKey(c.platform);
                   return (
-                    <button
+                    <motion.button
                       key={c.id}
                       type="button"
+                      whileTap={{ scale: 0.99 }}
                       onClick={() => loadThread(c)}
-                      className={`w-full p-3.5 text-left transition-colors cursor-pointer flex items-start justify-between gap-2.5 ${
-                        selected
-                          ? 'bg-[var(--loa-surface-muted)]'
-                          : 'hover:bg-[var(--loa-surface-hover)]'
-                      }`}
+                      className={`w-full p-3 text-left transition-all cursor-pointer flex items-center gap-3 ${getChatCardClasses(selected)}`}
                     >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
+                      {/* Avatar genérico moderno + badge de red */}
+                      <div className="relative shrink-0">
+                        <div
+                          className={`w-11 h-11 ${avatarShapeClass} bg-gradient-to-br ${grad} text-white flex items-center justify-center shadow-xs border border-white/20`}
+                        >
+                          <UserIcon size={20} strokeWidth={2} />
+                        </div>
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 rounded-full flex items-center justify-center ring-2 ring-[var(--loa-surface)] ${getChannelBadgeStyle(c.platform)}`}
+                          title={platformLabel(c.platform)}
+                        >
+                          <ChannelIcon channel={pKey === 'other' ? 'all' : pKey} size={9} />
+                        </span>
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="text-[13.5px] font-semibold text-[var(--loa-text)] truncate">
-                            {c.contact_name || c.contact_phone || c.contact_username || c.id.slice(0, 12)}
+                            {displayName}
                           </span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] font-medium shrink-0">
-                            {platformLabel(c.platform)}
+                          <span className="text-[10.5px] text-[var(--loa-text-muted)] shrink-0">
+                            {formatShortTime(c.last_message_at || c.updated_at)}
                           </span>
                         </div>
-                        <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
-                          {c.last_message_preview || 'Sin mensajes recientes'}
-                        </p>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
+                            {c.last_message_preview || 'Sin mensajes recientes'}
+                          </p>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {typeof c.unread_count === 'number' && c.unread_count > 0 && (
+                              <span
+                                className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center text-white ${
+                                  isIosStyle
+                                    ? 'bg-[#007AFF]'
+                                    : isTelegramStyle
+                                    ? 'bg-[#2AABEE]'
+                                    : isMessengerStyle
+                                    ? 'bg-[#7C3AED]'
+                                    : 'bg-[#25D366]'
+                                }`}
+                              >
+                                {c.unread_count}
+                              </span>
+                            )}
+                            {c.status === 'closed' && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)] font-medium">
+                                Cerrada
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span className="text-[10.5px] text-[var(--loa-text-muted)]">
-                          {formatShortTime(c.last_message_at || c.updated_at)}
-                        </span>
-                        {c.status === 'closed' && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)]">
-                            Cerrada
-                          </span>
-                        )}
-                      </div>
-                    </button>
+                    </motion.button>
                   );
                 })
               )}
@@ -893,17 +1044,17 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
           {/* Hilo activo */}
           <div className={`lg:col-span-8 flex flex-col min-w-0 ${activeConv ? 'flex' : 'hidden lg:flex'}`}>
             {!activeConv ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2 text-[var(--loa-text-muted)]">
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2 text-[var(--loa-text-muted)]" style={threadSurfaceStyle}>
                 <MessageSquare size={28} strokeWidth={1.5} />
                 <p className="text-[14px] font-medium text-[var(--loa-text)]">Selecciona una conversación</p>
                 <p className="text-[12.5px] max-w-xs">
-                  Elige un hilo de la lista para leer mensajes, enviar respuestas, plantillas, multimedia o reacciones.
+                  Elige un chat de la lista para leer mensajes, enviar respuestas, plantillas, multimedia o reacciones.
                 </p>
               </div>
             ) : (
               <>
-                <div className="p-3.5 border-b border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-3.5 border-b border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--loa-surface)]">
+                  <div className="flex items-center gap-3 min-w-0">
                     <button
                       type="button"
                       onClick={() => setActiveConv(null)}
@@ -911,6 +1062,18 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                     >
                       <ArrowLeft size={16} />
                     </button>
+                    <div className="relative shrink-0">
+                      <div
+                        className={`w-9.5 h-9.5 ${avatarShapeClass} bg-gradient-to-br ${getAvatarGradient(activeConv.contact_name || activeConv.id)} text-white flex items-center justify-center shadow-xs`}
+                      >
+                        <UserIcon size={17} strokeWidth={2} />
+                      </div>
+                      <span
+                        className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center ring-2 ring-[var(--loa-surface)] ${getChannelBadgeStyle(activeConv.platform)}`}
+                      >
+                        <ChannelIcon channel={normalizePlatformKey(activeConv.platform) === 'other' ? 'all' : normalizePlatformKey(activeConv.platform) as ChannelFilter} size={8} />
+                      </span>
+                    </div>
                     <div className="min-w-0">
                       <p className="text-[14px] font-semibold text-[var(--loa-text)] truncate">
                         {activeConv.contact_name || activeConv.contact_phone || activeConv.id}
@@ -987,7 +1150,10 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                   </div>
                 )}
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[var(--loa-bg)]/40 max-h-[460px]">
+                <div
+                  className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[var(--loa-bg)]/40 max-h-[500px]"
+                  style={threadSurfaceStyle}
+                >
                   {loadingThread ? (
                     <div className="py-12 flex items-center justify-center text-[var(--loa-text-muted)]">
                       <Loader2 size={18} className="animate-spin" />
