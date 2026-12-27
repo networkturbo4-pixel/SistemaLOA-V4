@@ -875,12 +875,12 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
           TAB 1: BANDEJA / CONVERSACIONES (sin pestañas arriba)
           ========================================= */}
       {tab === 'inbox' && (
-        <div className="loa-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[calc(100dvh-110px)] lg:min-h-[680px]">
-          {/* Columna izquierda: canales/redes + buscador + cards modernos */}
-          <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--loa-border)] flex flex-col min-w-0 bg-[var(--loa-bg)]/35 ${activeConv ? 'hidden lg:flex' : 'flex'}`}>
-            {/* Pestañas de redes / canales en la columna izquierda */}
-            <div className="px-3 pt-3 pb-2 border-b border-[var(--loa-border)] bg-[var(--loa-surface)]">
-              <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar pb-0.5">
+        <div className="loa-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-112px)] lg:h-[calc(100dvh-40px)] min-h-0">
+          {/* Columna izquierda: canales/redes + toolbar en 1 línea + cards modernos */}
+          <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--loa-border)] flex flex-col min-w-0 min-h-0 h-full bg-[var(--loa-bg)]/35 ${activeConv ? 'hidden lg:flex' : 'flex'}`}>
+            {/* Pestañas de redes / canales (solo íconos) */}
+            <div className="px-3 py-2.5 border-b border-[var(--loa-border)] bg-[var(--loa-surface)] shrink-0">
+              <div className="grid grid-cols-6 gap-1.5">
                 {channelTabs.map((ch) => {
                   const active = channelFilter === ch.key;
                   return (
@@ -888,39 +888,52 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                       key={ch.key}
                       type="button"
                       onClick={() => setChannelFilter(ch.key)}
-                      className={`relative shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer border ${
+                      title={ch.label}
+                      aria-label={ch.label}
+                      className={`relative h-9 rounded-xl flex items-center justify-center transition-all cursor-pointer border ${
                         active
                           ? `${ch.activeColor} border-transparent shadow-xs`
                           : 'bg-[var(--loa-surface-muted)]/60 border-[var(--loa-border)] text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)]'
                       }`}
                     >
-                      <span className={active ? 'text-current' : ch.iconColor}>
-                        <ChannelIcon channel={ch.key} size={13} />
+                      <span className={`relative flex items-center justify-center ${active ? 'text-current' : ch.iconColor}`}>
+                        <ChannelIcon channel={ch.key} size={16} />
+                        {ch.key === 'whatsapp_2' && (
+                          <span
+                            className={`absolute -top-1.5 -right-2 text-[8.5px] font-bold leading-none px-1 py-0.5 rounded-full ${
+                              active
+                                ? 'bg-white text-[#128C7E]'
+                                : 'bg-[#128C7E] text-white'
+                            }`}
+                          >
+                            2
+                          </span>
+                        )}
                       </span>
-                      <span className="whitespace-nowrap">{ch.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="p-3 border-b border-[var(--loa-border)] bg-[var(--loa-surface)] space-y-2">
-              <div className="relative">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)]" />
-                <input
-                  value={convSearch}
-                  onChange={(e) => setConvSearch(e.target.value)}
-                  placeholder="Buscar contacto o mensaje..."
-                  className={`${inputCls} pl-9 py-2 text-[13px]`}
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="flex-1 min-w-0">
+            {/* Buscador + desplegable + actualizar + nuevo en UNA sola línea */}
+            <div className="p-2.5 border-b border-[var(--loa-border)] bg-[var(--loa-surface)] shrink-0">
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
+                  <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)]" />
+                  <input
+                    value={convSearch}
+                    onChange={(e) => setConvSearch(e.target.value)}
+                    placeholder="Buscar..."
+                    className={`${inputCls} !pl-8 !pr-2.5 !py-2 text-[12.5px] h-9`}
+                  />
+                </div>
+                <div className="w-[104px] shrink-0">
                   <CustomSelect
                     value={convStatusFilter}
                     onChange={setConvStatusFilter}
                     options={[
-                      { value: '', label: 'Todos los estados' },
+                      { value: '', label: 'Todos' },
                       { value: 'open', label: 'Abiertas' },
                       { value: 'closed', label: 'Cerradas' },
                     ]}
@@ -929,8 +942,9 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                 <button
                   type="button"
                   onClick={loadConversations}
-                  className="p-2 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] flex items-center justify-center cursor-pointer shrink-0"
                   title="Actualizar"
+                  aria-label="Actualizar"
                 >
                   <RefreshCw size={15} className={loadingConvs ? 'animate-spin' : ''} />
                 </button>
@@ -938,17 +952,18 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                   <button
                     type="button"
                     onClick={() => setDirectModal(true)}
-                    className={`shrink-0 ${primaryBtn.className} !px-3 !py-2 text-[12.5px]`}
+                    className={`w-9 h-9 shrink-0 ${primaryBtn.className} !p-0 flex items-center justify-center`}
                     style={primaryBtn.style}
+                    title="Nuevo mensaje"
+                    aria-label="Nuevo mensaje"
                   >
-                    <Plus size={14} />
-                    Nuevo
+                    <Plus size={16} />
                   </button>
                 )}
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-2 max-h-[580px]">
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
               {loadingConvs && conversations.length === 0 ? (
                 <div className="py-12 flex items-center justify-center text-[var(--loa-text-muted)]">
                   <Loader2 size={18} className="animate-spin" />
@@ -1042,7 +1057,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
           </div>
 
           {/* Hilo activo */}
-          <div className={`lg:col-span-8 flex flex-col min-w-0 ${activeConv ? 'flex' : 'hidden lg:flex'}`}>
+          <div className={`lg:col-span-8 flex flex-col min-w-0 min-h-0 h-full ${activeConv ? 'flex' : 'hidden lg:flex'}`}>
             {!activeConv ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2 text-[var(--loa-text-muted)]" style={threadSurfaceStyle}>
                 <MessageSquare size={28} strokeWidth={1.5} />
@@ -1053,7 +1068,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
               </div>
             ) : (
               <>
-                <div className="p-3.5 border-b border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--loa-surface)]">
+                <div className="p-3.5 border-b border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--loa-surface)] shrink-0">
                   <div className="flex items-center gap-3 min-w-0">
                     <button
                       type="button"
@@ -1151,7 +1166,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                 )}
 
                 <div
-                  className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[var(--loa-bg)]/40 max-h-[500px]"
+                  className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5 bg-[var(--loa-bg)]/40"
                   style={threadSurfaceStyle}
                 >
                   {loadingThread ? (
@@ -1193,7 +1208,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                 </div>
 
                 {canSend && (
-                  <form onSubmit={handleSendReply} className="p-3 border-t border-[var(--loa-border)] flex items-center gap-2 bg-[var(--loa-surface)]">
+                  <form onSubmit={handleSendReply} className="p-3 border-t border-[var(--loa-border)] flex items-center gap-2 bg-[var(--loa-surface)] shrink-0">
                     <input
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
