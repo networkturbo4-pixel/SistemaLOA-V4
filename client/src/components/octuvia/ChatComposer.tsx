@@ -17,6 +17,7 @@ import {
   Send,
   X,
   Sparkles,
+  Sticker,
 } from 'lucide-react';
 
 export type ChatComposerMode = 'bot' | 'user';
@@ -28,7 +29,7 @@ interface ChatComposerProps {
   onModeChange: (mode: ChatComposerMode) => void;
   sending: boolean;
   onSendText: () => void;
-  onSendFile: (file: File, kind: 'document' | 'image' | 'video') => Promise<void>;
+  onSendFile: (file: File, kind: 'document' | 'image' | 'video' | 'sticker') => Promise<void>;
   onSendAudio: (blob: Blob, durationSec: number) => Promise<void>;
   onSendLocation: (loc: { latitude: number; longitude: number; name?: string; address?: string }) => Promise<void>;
 }
@@ -64,6 +65,7 @@ export function ChatComposer({
   const docInputRef = useRef<HTMLInputElement>(null);
   const camInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const stickerInputRef = useRef<HTMLInputElement>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
@@ -116,7 +118,7 @@ export function ChatComposer({
     }
   };
 
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>, kind: 'document' | 'image' | 'video') => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>, kind: 'document' | 'image' | 'video' | 'sticker') => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -254,6 +256,13 @@ export function ChatComposer({
         accept="video/*"
         className="hidden"
         onChange={(e) => handleFileChange(e, 'video')}
+      />
+      <input
+        ref={stickerInputRef}
+        type="file"
+        accept="image/webp,image/png,image/gif"
+        className="hidden"
+        onChange={(e) => handleFileChange(e, 'sticker')}
       />
 
       {/* Contenedor estilo Imagen 1 / Grabadora moderna tipo IA */}
@@ -436,6 +445,16 @@ export function ChatComposer({
                           <Video size={15} />
                         </span>
                         Video
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stickerInputRef.current?.click()}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-400 flex items-center justify-center shrink-0">
+                          <Sticker size={15} />
+                        </span>
+                        Sticker
                       </button>
                       <button
                         type="button"
