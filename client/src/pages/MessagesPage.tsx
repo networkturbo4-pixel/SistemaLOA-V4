@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, type FormEvent } from 'react';
-import { motion } from 'framer-motion';
+import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessageSquare,
   Send,
@@ -39,10 +39,18 @@ import {
   ArrowLeft,
   User as UserIcon,
   Inbox,
+  MoreVertical,
+  Forward,
+  Download,
+  CheckSquare,
+  SmilePlus,
+  MapPin,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { useAuth } from '../context/AuthContext';
 import { CustomSelect } from '../components/CustomSelect';
+import { GlobalCheckbox } from '../components/GlobalCheckbox';
+import { ChatComposer, type ChatComposerMode } from '../components/octuvia/ChatComposer';
 import {
   octuviaApi,
   extractList,
@@ -126,6 +134,61 @@ interface MessagesPageProps {
   onGoToSettings?: () => void;
 }
 
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function getMessageMediaInfo(m: OctuviaMessage): {
+  kind: 'image' | 'video' | 'audio' | 'document' | 'location' | null;
+  url?: string;
+  mediaId?: string;
+  filename?: string;
+  lat?: number;
+  lng?: number;
+  locationName?: string;
+  locationAddress?: string;
+} {
+  const t = (m.type || '').toLowerCase();
+  if (t === 'location' || m.location) {
+    return {
+      kind: 'location',
+      lat: Number(m.location?.latitude ?? m.latitude),
+      lng: Number(m.location?.longitude ?? m.longitude),
+      locationName: m.location?.name,
+      locationAddress: m.location?.address,
+    };
+  }
+  const mediaObj = m.image || m.video || m.audio || m.document || m.media || {};
+  const mediaId = mediaObj?.id || m.media_id || undefined;
+  const url =
+    m.media_url ||
+    mediaObj?.url ||
+    mediaObj?.link ||
+    (mediaId ? `/api/octuvia/media/${encodeURIComponent(String(mediaId))}` : undefined);
+  const filename = mediaObj?.filename || m.filename || undefined;
+
+  if (t === 'image' || m.image) return { kind: 'image', url, mediaId, filename: filename || 'imagen.jpg' };
+  if (t === 'video' || m.video) return { kind: 'video', url, mediaId, filename: filename || 'video.mp4' };
+  if (t === 'audio' || t === 'voice' || m.audio) return { kind: 'audio', url, mediaId, filename: filename || 'audio.ogg' };
+  if (t === 'document' || m.document) return { kind: 'document', url, mediaId, filename: filename || 'documento' };
+  if (url) return { kind: 'document', url, mediaId, filename: filename || 'archivo' };
+  return { kind: null };
+}
+
+function getServerReactions(m: OctuviaMessage): string[] {
+  if (!Array.isArray(m.reactions)) return [];
+  return m.reactions
+    .map((r: any) => (typeof r === 'string' ? r : r?.emoji || r?.value || ''))
+    .filter(Boolean);
+}
+
 function getMessageText(m: OctuviaMessage): string {
   if (typeof m.text === 'string') return m.text;
   if (m.text && typeof m.text === 'object' && m.text.body) return m.text.body;
@@ -179,6 +242,26 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
   const [loadingThread, setLoadingThread] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
+  const [composerMode, setComposerMode] = useState<ChatComposerMode>('user');
+  const [contextMenu, setContextMenu] = useState<{ msg: OctuviaMessage; x: number; y: number } | null>(null);
+  const [reactPickerId, setReactPickerId] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
+  const [pinnedByConv, setPinnedByConv] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('loa_octuvia_pinned');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [hiddenMsgIds, setHiddenMsgIds] = useState<Record<string, boolean>>({});
+  const [forwardMsg, setForwardMsg] = useState<OctuviaMessage | null>(null);
+  const [forwardTo, setForwardTo] = useState('');
+  const [forwarding, setForwarding] = useState(false);
+  const [localReactions, setLocalReactions] = useState<Record<string, string[]>>({});
+  const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [directModal, setDirectModal] = useState(false);
   const [dmTo, setDmTo] = useState('');
   const [dmType, setDmType] = useState('text');
@@ -436,9 +519,8 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
     if (tab === 'webhooks') loadWebhooksAndDiag();
   }, [status?.configured, tab, selectedAccountId, loadConversations, loadTemplatesAndFlows, loadSocial, loadLeadsAndConversions, loadPostsAndQueues, loadWebhooksAndDiag]);
 
-  const handleSendReply = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeConv || !replyText.trim()) return;
+  const sendTextReply = async () => {
+    if (!activeConv || !replyText.trim() || composerMode === 'bot') return;
     setSendingReply(true);
     try {
       const accountId = activeConv.account_id || selectedAccountId;
@@ -457,6 +539,240 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
     } finally {
       setSendingReply(false);
     }
+  };
+
+  const handleSendFile = async (file: File, kind: 'document' | 'image' | 'video') => {
+    if (!activeConv || composerMode === 'bot') return;
+    try {
+      const fileBase64 = await blobToBase64(file);
+      const uploaded = await octuviaApi.uploadMedia({
+        fileBase64,
+        mimeType: file.type || 'application/octet-stream',
+        filename: file.name,
+      });
+      const mediaId = uploaded?.id || uploaded?.data?.id || uploaded?.media_id;
+      const mediaLink = uploaded?.url || uploaded?.data?.url;
+      const accountId = activeConv.account_id || selectedAccountId;
+      const to = activeConv.contact_phone || activeConv.contact_id || '';
+      const mediaPayload = mediaId
+        ? { id: mediaId, ...(kind === 'document' ? { filename: file.name } : {}) }
+        : mediaLink
+        ? { link: mediaLink, ...(kind === 'document' ? { filename: file.name } : {}) }
+        : null;
+      if (!mediaPayload) {
+        throw new Error('Octuvia no devolvió ID ni URL del archivo subido.');
+      }
+      await octuviaApi.sendMessage({
+        account_id: accountId,
+        to,
+        type: kind,
+        [kind]: mediaPayload,
+      });
+      showToast(`${kind === 'document' ? 'Documento' : kind === 'video' ? 'Video' : 'Imagen'} enviado`, 'success');
+      await loadThread(activeConv);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo enviar el archivo', 'error');
+    }
+  };
+
+  const handleSendAudio = async (blob: Blob) => {
+    if (!activeConv || composerMode === 'bot') return;
+    try {
+      const fileBase64 = await blobToBase64(blob);
+      const ext = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
+      const uploaded = await octuviaApi.uploadMedia({
+        fileBase64,
+        mimeType: blob.type || 'audio/webm',
+        filename: `nota-voz-${Date.now()}.${ext}`,
+      });
+      const mediaId = uploaded?.id || uploaded?.data?.id || uploaded?.media_id;
+      const mediaLink = uploaded?.url || uploaded?.data?.url;
+      const accountId = activeConv.account_id || selectedAccountId;
+      const to = activeConv.contact_phone || activeConv.contact_id || '';
+      if (!mediaId && !mediaLink) {
+        throw new Error('Octuvia no devolvió ID ni URL del audio subido.');
+      }
+      await octuviaApi.sendMessage({
+        account_id: accountId,
+        to,
+        type: 'audio',
+        audio: mediaId ? { id: mediaId } : { link: mediaLink },
+      });
+      showToast('Audio enviado', 'success');
+      await loadThread(activeConv);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo enviar el audio', 'error');
+    }
+  };
+
+  const handleSendLocation = async (loc: { latitude: number; longitude: number; name?: string; address?: string }) => {
+    if (!activeConv || composerMode === 'bot') return;
+    try {
+      const accountId = activeConv.account_id || selectedAccountId;
+      const to = activeConv.contact_phone || activeConv.contact_id || '';
+      await octuviaApi.sendMessage({
+        account_id: accountId,
+        to,
+        type: 'location',
+        location: loc,
+      });
+      showToast('Ubicación enviada', 'success');
+      await loadThread(activeConv);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo enviar la ubicación', 'error');
+    }
+  };
+
+  const handleReactMessage = async (msgId: string, emoji: string) => {
+    setReactPickerId(null);
+    setContextMenu(null);
+    setLocalReactions((prev) => {
+      const existing = prev[msgId] || [];
+      if (existing.includes(emoji)) return prev;
+      return { ...prev, [msgId]: [...existing, emoji] };
+    });
+    try {
+      await octuviaApi.reactToMessage(msgId, emoji);
+      showToast(`Reacción ${emoji} enviada`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo enviar la reacción', 'error');
+    }
+  };
+
+  const handleRemoveReaction = async (msgId: string, emoji: string) => {
+    setLocalReactions((prev) => ({
+      ...prev,
+      [msgId]: (prev[msgId] || []).filter((e) => e !== emoji),
+    }));
+    await octuviaApi.removeReaction(msgId).catch(() => {});
+  };
+
+  const handleTogglePinMessage = (msg: OctuviaMessage) => {
+    if (!activeConv) return;
+    setContextMenu(null);
+    setPinnedByConv((prev) => {
+      const next = { ...prev };
+      if (next[activeConv.id] === msg.id) {
+        delete next[activeConv.id];
+        showToast('Mensaje desfijado', 'info');
+      } else {
+        next[activeConv.id] = msg.id;
+        showToast('Mensaje fijado', 'success');
+      }
+      try {
+        localStorage.setItem('loa_octuvia_pinned', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const scrollToPinnedMessage = (msgId: string) => {
+    const el = msgRefs.current[msgId];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(msgId);
+    window.setTimeout(() => {
+      setHighlightedMsgId((cur) => (cur === msgId ? null : cur));
+    }, 2200);
+  };
+
+  const handleCopyMessage = async (msg: OctuviaMessage) => {
+    setContextMenu(null);
+    const txt = getMessageText(msg);
+    await navigator.clipboard.writeText(txt).catch(() => {});
+    showToast('Mensaje copiado', 'success');
+  };
+
+  const handleDownloadMedia = (msg: OctuviaMessage) => {
+    setContextMenu(null);
+    const media = getMessageMediaInfo(msg);
+    if (!media.url) {
+      showToast('No hay archivo disponible para descargar', 'warning');
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = media.url;
+    a.download = media.filename || 'archivo';
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('Descarga iniciada', 'info');
+  };
+
+  const handleDeleteMessage = (msg: OctuviaMessage) => {
+    setContextMenu(null);
+    confirmAction({
+      title: 'Eliminar mensaje',
+      description: '¿Deseas quitar este mensaje de la vista actual?',
+      confirmText: 'Eliminar',
+      destructive: true,
+      onConfirm: async () => {
+        setHiddenMsgIds((prev) => ({ ...prev, [msg.id]: true }));
+        if (activeConv && pinnedByConv[activeConv.id] === msg.id) {
+          handleTogglePinMessage(msg);
+        }
+        showToast('Mensaje eliminado', 'success');
+      },
+    });
+  };
+
+  const handleForwardSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!forwardMsg || !forwardTo.trim() || !activeConv) return;
+    setForwarding(true);
+    try {
+      const accountId = activeConv.account_id || selectedAccountId;
+      const media = getMessageMediaInfo(forwardMsg);
+      const payload: Record<string, any> = {
+        account_id: accountId,
+        to: forwardTo.trim(),
+      };
+      if (media.kind && media.kind !== 'location' && (media.mediaId || media.url)) {
+        payload.type = media.kind;
+        payload[media.kind] = media.mediaId ? { id: media.mediaId } : { link: media.url };
+      } else {
+        payload.type = 'text';
+        payload.text = { body: getMessageText(forwardMsg) };
+      }
+      await octuviaApi.sendMessage(payload);
+      setForwardMsg(null);
+      setForwardTo('');
+      showToast('Mensaje reenviado', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo reenviar el mensaje', 'error');
+    } finally {
+      setForwarding(false);
+    }
+  };
+
+  const openBubbleContextMenu = (e: React.MouseEvent, msg: OctuviaMessage) => {
+    e.preventDefault();
+    const menuW = 216;
+    const menuH = 290;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 12);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 12);
+    setContextMenu({ msg, x: Math.max(8, x), y: Math.max(8, y) });
+    setReactPickerId(null);
+  };
+
+  useEffect(() => {
+    const closeAll = () => {
+      setContextMenu(null);
+      setReactPickerId(null);
+    };
+    window.addEventListener('click', closeAll);
+    window.addEventListener('scroll', closeAll, true);
+    return () => {
+      window.removeEventListener('click', closeAll);
+      window.removeEventListener('scroll', closeAll, true);
+    };
+  }, []);
+
+  const handleSendReply = async (e: FormEvent) => {
+    e.preventDefault();
+    await sendTextReply();
   };
 
   const handleSendDirectMessage = async (e: FormEvent) => {
@@ -1165,66 +1481,356 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                   </div>
                 )}
 
+                {/* Banner de mensaje fijado (clic para ir y resaltar) */}
+                {(() => {
+                  const pinnedId = activeConv ? pinnedByConv[activeConv.id] : undefined;
+                  const pinnedMsg = pinnedId ? threadMessages.find((m) => m.id === pinnedId && !hiddenMsgIds[m.id]) : undefined;
+                  if (!pinnedMsg) return null;
+                  return (
+                    <div className="px-3.5 py-2 bg-[var(--loa-accent-soft)]/70 border-b border-[var(--loa-accent)]/25 flex items-center justify-between gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => scrollToPinnedMessage(pinnedMsg.id)}
+                        className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer group"
+                        title="Ver mensaje fijado"
+                      >
+                        <Pin size={14} className="text-[var(--loa-accent)] shrink-0 rotate-45" />
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-[var(--loa-accent-text)] leading-tight">
+                            Mensaje fijado
+                          </p>
+                          <p className="text-[12px] text-[var(--loa-text)] truncate group-hover:underline">
+                            {getMessageText(pinnedMsg) || '[Multimedia]'}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePinMessage(pinnedMsg)}
+                        className="p-1 rounded-lg hover:bg-[var(--loa-surface)]/70 text-[var(--loa-text-muted)] cursor-pointer shrink-0"
+                        title="Desfijar mensaje"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {/* Barra de selección múltiple de mensajes */}
+                {selectionMode && (
+                  <div className="px-3.5 py-2 bg-[var(--loa-surface)] border-b border-[var(--loa-border)] flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[12.5px] font-semibold text-[var(--loa-text)]">
+                      {selectedMsgIds.length} seleccionado(s)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={selectedMsgIds.length === 0}
+                        onClick={async () => {
+                          const combined = threadMessages
+                            .filter((m) => selectedMsgIds.includes(m.id))
+                            .map((m) => getMessageText(m))
+                            .join('\n');
+                          await navigator.clipboard.writeText(combined).catch(() => {});
+                          showToast('Mensajes copiados', 'success');
+                          setSelectionMode(false);
+                          setSelectedMsgIds([]);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        <Copy size={12} />
+                        Copiar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedMsgIds.length === 0}
+                        onClick={() => {
+                          confirmAction({
+                            title: 'Eliminar seleccionados',
+                            description: `¿Quitar ${selectedMsgIds.length} mensaje(s) de la vista actual?`,
+                            confirmText: 'Eliminar',
+                            destructive: true,
+                            onConfirm: async () => {
+                              setHiddenMsgIds((prev) => {
+                                const next = { ...prev };
+                                selectedMsgIds.forEach((id) => {
+                                  next[id] = true;
+                                });
+                                return next;
+                              });
+                              setSelectionMode(false);
+                              setSelectedMsgIds([]);
+                              showToast('Mensajes eliminados', 'success');
+                            },
+                          });
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-600 hover:bg-rose-500/10 text-[12px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        <Trash2 size={12} />
+                        Eliminar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectionMode(false);
+                          setSelectedMsgIds([]);
+                        }}
+                        className="p-1.5 rounded-lg hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-muted)] cursor-pointer"
+                        title="Cancelar selección"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div
-                  className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5 bg-[var(--loa-bg)]/40"
+                  className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[var(--loa-bg)]/40"
                   style={threadSurfaceStyle}
                 >
                   {loadingThread ? (
                     <div className="py-12 flex items-center justify-center text-[var(--loa-text-muted)]">
                       <Loader2 size={18} className="animate-spin" />
                     </div>
-                  ) : threadMessages.length === 0 ? (
+                  ) : threadMessages.filter((m) => !hiddenMsgIds[m.id]).length === 0 ? (
                     <p className="text-center text-[12.5px] text-[var(--loa-text-muted)] py-10">
                       No hay mensajes en este hilo todavía.
                     </p>
                   ) : (
-                    threadMessages.map((m) => {
-                      const isOut = m.direction === 'outbound' || m.direction === 'out' || m.from_me === true;
-                      return (
-                        <div key={m.id} className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}>
-                          <div className={`max-w-[78%] px-3.5 py-2 text-[13.5px] space-y-1 ${getBubbleClasses(isOut)}`}>
-                            <p className="whitespace-pre-wrap break-words leading-relaxed">{getMessageText(m)}</p>
-                            <div className="flex items-center justify-end gap-2 text-[10.5px] opacity-75">
-                              <span>{formatShortTime(m.created_at)}</span>
-                              {!isOut && canSend && (
+                    threadMessages
+                      .filter((m) => !hiddenMsgIds[m.id])
+                      .map((m) => {
+                        const isOut = m.direction === 'outbound' || m.direction === 'out' || m.from_me === true;
+                        const isPinned = activeConv ? pinnedByConv[activeConv.id] === m.id : false;
+                        const isHighlighted = highlightedMsgId === m.id;
+                        const isChecked = selectedMsgIds.includes(m.id);
+                        const media = getMessageMediaInfo(m);
+                        const mergedReactions = Array.from(
+                          new Set([...getServerReactions(m), ...(localReactions[m.id] || [])]),
+                        );
+
+                        return (
+                          <div
+                            key={m.id}
+                            ref={(el) => {
+                              msgRefs.current[m.id] = el;
+                            }}
+                            onContextMenu={(e) => openBubbleContextMenu(e, m)}
+                            className={`group flex items-end gap-2 transition-all rounded-2xl ${
+                              isOut ? 'justify-end' : 'justify-start'
+                            } ${
+                              isHighlighted
+                                ? 'ring-2 ring-[var(--loa-accent)] bg-[var(--loa-accent-soft)]/50 p-1.5 -m-1.5'
+                                : ''
+                            }`}
+                          >
+                            {selectionMode && !isOut && (
+                              <div className="mb-1 shrink-0">
+                                <GlobalCheckbox
+                                  checked={isChecked}
+                                  onChange={() =>
+                                    setSelectedMsgIds((prev) =>
+                                      prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
+                                    )
+                                  }
+                                />
+                              </div>
+                            )}
+
+                            {/* Botones hover para mensajes salientes */}
+                            {isOut && !selectionMode && (
+                              <div className="relative flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity mb-1 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    await octuviaApi.reactToMessage(m.id, '👍').catch(() => {});
-                                    showToast('Reacción 👍 enviada', 'success');
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setReactPickerId((cur) => (cur === m.id ? null : m.id));
+                                    setContextMenu(null);
                                   }}
-                                  className="hover:opacity-100 cursor-pointer"
-                                  title="Reaccionar 👍"
+                                  className="w-7 h-7 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] flex items-center justify-center cursor-pointer shadow-xs"
+                                  title="Reaccionar"
                                 >
-                                  👍
+                                  <SmilePlus size={13} />
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openBubbleContextMenu(e, m);
+                                  }}
+                                  className="w-7 h-7 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] flex items-center justify-center cursor-pointer shadow-xs"
+                                  title="Opciones"
+                                >
+                                  <MoreVertical size={13} />
+                                </button>
+
+                                {reactPickerId === m.id && (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="loa-popover absolute bottom-8 right-0 flex items-center gap-1 px-2 py-1.5 z-40 rounded-full"
+                                  >
+                                    {QUICK_REACTIONS.map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={() => handleReactMessage(m.id, emoji)}
+                                        className="text-[16px] hover:scale-125 transition-transform px-0.5 cursor-pointer"
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Burbuja */}
+                            <div className="relative max-w-[78%] flex flex-col">
+                              <div className={`px-3.5 py-2 text-[13.5px] space-y-1.5 ${getBubbleClasses(isOut)}`}>
+                                {/* Contenido multimedia enriquecido */}
+                                {media.kind === 'image' && media.url && (
+                                  <a href={media.url} target="_blank" rel="noreferrer" className="block rounded-xl overflow-hidden border border-black/10">
+                                    <img src={media.url} alt={media.filename || 'imagen'} className="max-h-60 w-auto object-cover" />
+                                  </a>
+                                )}
+                                {media.kind === 'video' && media.url && (
+                                  <video controls src={media.url} className="max-h-60 rounded-xl w-full" />
+                                )}
+                                {media.kind === 'audio' && media.url && (
+                                  <audio controls src={media.url} className="max-w-[240px] h-9" />
+                                )}
+                                {media.kind === 'document' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadMedia(m)}
+                                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 transition-colors cursor-pointer text-left"
+                                  >
+                                    <FileText size={16} className="shrink-0" />
+                                    <span className="text-[12.5px] font-medium truncate flex-1">{media.filename || 'Documento'}</span>
+                                    <Download size={14} className="shrink-0 opacity-75" />
+                                  </button>
+                                )}
+                                {media.kind === 'location' && (
+                                  <a
+                                    href={`https://maps.google.com/?q=${media.lat || 0},${media.lng || 0}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 transition-colors"
+                                  >
+                                    <MapPin size={16} className="text-amber-500 shrink-0" />
+                                    <div className="min-w-0">
+                                      <p className="text-[12.5px] font-semibold truncate">{media.locationName || 'Ubicación compartida'}</p>
+                                      <p className="text-[11px] opacity-75 truncate">{media.locationAddress || `${media.lat}, ${media.lng}`}</p>
+                                    </div>
+                                  </a>
+                                )}
+
+                                {getMessageText(m) && (
+                                  <p className="whitespace-pre-wrap break-words leading-relaxed">{getMessageText(m)}</p>
+                                )}
+
+                                <div className="flex items-center justify-end gap-1.5 text-[10.5px] opacity-75">
+                                  {isPinned && <Pin size={10} className="rotate-45 text-[var(--loa-accent)]" />}
+                                  <span>{formatShortTime(m.created_at)}</span>
+                                  {isOut && <CheckCheck size={12} className="opacity-80" />}
+                                </div>
+                              </div>
+
+                              {/* Reacciones debajo de la burbuja */}
+                              {mergedReactions.length > 0 && (
+                                <div className={`flex flex-wrap gap-1 -mt-1.5 z-10 ${isOut ? 'justify-end pr-2' : 'justify-start pl-2'}`}>
+                                  {mergedReactions.map((emoji) => (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      onClick={() => handleRemoveReaction(m.id, emoji)}
+                                      className="px-1.5 py-0.5 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-xs text-[12px] leading-none hover:scale-110 transition-transform cursor-pointer"
+                                      title="Quitar reacción"
+                                    >
+                                      {emoji}
+                                    </button>
+                                  ))}
+                                </div>
                               )}
                             </div>
+
+                            {/* Botones hover para mensajes entrantes */}
+                            {!isOut && !selectionMode && (
+                              <div className="relative flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity mb-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setReactPickerId((cur) => (cur === m.id ? null : m.id));
+                                    setContextMenu(null);
+                                  }}
+                                  className="w-7 h-7 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] flex items-center justify-center cursor-pointer shadow-xs"
+                                  title="Reaccionar"
+                                >
+                                  <SmilePlus size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openBubbleContextMenu(e, m);
+                                  }}
+                                  className="w-7 h-7 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)] flex items-center justify-center cursor-pointer shadow-xs"
+                                  title="Opciones"
+                                >
+                                  <MoreVertical size={13} />
+                                </button>
+
+                                {reactPickerId === m.id && (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="loa-popover absolute bottom-8 left-0 flex items-center gap-1 px-2 py-1.5 z-40 rounded-full"
+                                  >
+                                    {QUICK_REACTIONS.map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={() => handleReactMessage(m.id, emoji)}
+                                        className="text-[16px] hover:scale-125 transition-transform px-0.5 cursor-pointer"
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {selectionMode && isOut && (
+                              <div className="mb-1 shrink-0">
+                                <GlobalCheckbox
+                                  checked={isChecked}
+                                  onChange={() =>
+                                    setSelectedMsgIds((prev) =>
+                                      prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
+                                    )
+                                  }
+                                />
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      );
-                    })
+                        );
+                      })
                   )}
                 </div>
 
                 {canSend && (
-                  <form onSubmit={handleSendReply} className="p-3 border-t border-[var(--loa-border)] flex items-center gap-2 bg-[var(--loa-surface)] shrink-0">
-                    <input
-                      value={replyText}
-                      onChange={(e) => setReplyText(e.target.value)}
-                      placeholder="Escribe una respuesta..."
-                      className={`${inputCls} flex-1 py-2`}
-                    />
-                    <button
-                      type="submit"
-                      disabled={sendingReply || !replyText.trim()}
-                      className={`shrink-0 ${primaryBtn.className}`}
-                      style={primaryBtn.style}
-                    >
-                      {sendingReply ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                      Enviar
-                    </button>
-                  </form>
+                  <ChatComposer
+                    value={replyText}
+                    onChange={setReplyText}
+                    mode={composerMode}
+                    onModeChange={setComposerMode}
+                    sending={sendingReply}
+                    onSendText={() => void sendTextReply()}
+                    onSendFile={handleSendFile}
+                    onSendAudio={handleSendAudio}
+                    onSendLocation={handleSendLocation}
+                  />
                 )}
               </>
             )}
@@ -2008,6 +2614,175 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
           </div>
         </div>
       )}
+      {/* Menú contextual de burbuja */}
+      <AnimatePresence>
+        {contextMenu && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.1 } }}
+            transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+            style={{ top: contextMenu.y, left: contextMenu.x }}
+            onClick={(e) => e.stopPropagation()}
+            className="loa-popover fixed z-[90] w-52 p-1.5 space-y-0.5"
+          >
+            {/* Reacciones rápidas */}
+            <div className="flex items-center justify-between px-1.5 py-1.5 border-b border-[var(--loa-border)] mb-1">
+              {QUICK_REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => handleReactMessage(contextMenu.msg.id, emoji)}
+                  className="text-[17px] hover:scale-125 transition-transform cursor-pointer"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const id = contextMenu.msg.id;
+                setSelectionMode(true);
+                setSelectedMsgIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+            >
+              <CheckSquare size={14} className="text-[var(--loa-text-secondary)]" />
+              Seleccionar
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyMessage(contextMenu.msg)}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+            >
+              <Copy size={14} className="text-[var(--loa-text-secondary)]" />
+              Copiar
+            </button>
+
+            {canSend && (
+              <button
+                type="button"
+                onClick={() => {
+                  setForwardMsg(contextMenu.msg);
+                  setForwardTo('');
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+              >
+                <Forward size={14} className="text-[var(--loa-text-secondary)]" />
+                Reenviar
+              </button>
+            )}
+
+            {['image', 'document', 'video', 'audio'].includes(getMessageMediaInfo(contextMenu.msg).kind || '') && (
+              <button
+                type="button"
+                onClick={() => handleDownloadMedia(contextMenu.msg)}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+              >
+                <Download size={14} className="text-[var(--loa-text-secondary)]" />
+                Guardar archivo
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleTogglePinMessage(contextMenu.msg)}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+            >
+              <Pin size={14} className="text-[var(--loa-accent)] rotate-45" />
+              {activeConv && pinnedByConv[activeConv.id] === contextMenu.msg.id ? 'Desfijar mensaje' : 'Fijar mensaje'}
+            </button>
+
+            <div className="my-1 border-t border-[var(--loa-border)]" />
+
+            <button
+              type="button"
+              onClick={() => handleDeleteMessage(contextMenu.msg)}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-rose-600 hover:bg-rose-500/10 cursor-pointer text-left"
+            >
+              <Trash2 size={14} />
+              Eliminar
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Reenviar mensaje */}
+      <AnimatePresence>
+        {forwardMsg && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setForwardMsg(null)}
+            className="fixed inset-0 z-[95] flex items-center justify-center p-3 bg-black/40 backdrop-blur-[2px]"
+          >
+            <motion.form
+              onSubmit={handleForwardSubmit}
+              initial={{ opacity: 0, scale: 0.95, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              onClick={(e) => e.stopPropagation()}
+              className="loa-popover w-full max-w-md p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)] flex items-center gap-2">
+                  <Forward size={16} />
+                  Reenviar mensaje
+                </h3>
+                <button type="button" onClick={() => setForwardMsg(null)} className="cursor-pointer text-[var(--loa-text-muted)]">
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-3 rounded-xl bg-[var(--loa-surface-muted)] text-[12.5px] text-[var(--loa-text)] line-clamp-3">
+                {getMessageText(forwardMsg) || '[Archivo multimedia]'}
+              </div>
+              <input
+                required
+                value={forwardTo}
+                onChange={(e) => setForwardTo(e.target.value)}
+                placeholder="Teléfono destino (ej. 51999888777)"
+                className={inputCls}
+              />
+              {conversations.length > 0 && (
+                <div className="max-h-36 overflow-y-auto space-y-1 border border-[var(--loa-border)] rounded-xl p-1.5">
+                  {conversations.slice(0, 8).map((c) => {
+                    const target = c.contact_phone || c.contact_id || '';
+                    if (!target) return null;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setForwardTo(target)}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left text-[12.5px] hover:bg-[var(--loa-surface-hover)] flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="truncate font-medium text-[var(--loa-text)]">
+                          {c.contact_name || c.contact_phone || c.id}
+                        </span>
+                        <span className="text-[11px] text-[var(--loa-text-muted)] shrink-0">{target}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={forwarding || !forwardTo.trim()}
+                className={`w-full justify-center ${primaryBtn.className}`}
+                style={primaryBtn.style}
+              >
+                {forwarding ? <Loader2 size={15} className="animate-spin" /> : <Send size={14} />}
+                Reenviar
+              </button>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
