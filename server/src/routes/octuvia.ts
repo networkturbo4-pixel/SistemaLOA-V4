@@ -125,15 +125,13 @@ async function forwardToOctuvia(
     });
     clearTimeout(timeout);
 
-    if (options?.isBinary && response.ok) {
-      const contentType = response.headers.get('content-type') || 'application/octet-stream';
+    const contentType = response.headers.get('content-type') || '';
+    if (options?.isBinary && response.ok && !contentType.includes('application/json')) {
       const arrayBuf = await response.arrayBuffer();
-      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Type', contentType || 'application/octet-stream');
       res.status(response.status).send(Buffer.from(arrayBuf));
       return;
     }
-
-    const contentType = response.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
       const json = await response.json().catch(() => ({}));
       res.status(response.status).json(json);
@@ -292,7 +290,7 @@ register('post', '/messages', () => '/messages', SEND_PERMS);
 register('post', '/messages/:messageId/reactions', (req) => `/messages/${enc(req.params.messageId)}/reactions`, SEND_PERMS);
 register('delete', '/messages/:messageId/reactions', (req) => `/messages/${enc(req.params.messageId)}/reactions`, SEND_PERMS);
 register('post', '/media', () => '/media', SEND_PERMS);
-register('get', '/media/:mediaId', (req) => `/media/${enc(req.params.mediaId)}`, VIEW_PERMS);
+register('get', '/media/:mediaId', (req) => `/media/${enc(req.params.mediaId)}`, VIEW_PERMS, { isBinary: true });
 
 // ==========================================
 // 5. Conversions (3 endpoints)
