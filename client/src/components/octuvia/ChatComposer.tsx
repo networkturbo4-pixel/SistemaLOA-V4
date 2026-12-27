@@ -6,7 +6,6 @@ import {
   Camera,
   Video,
   MapPin,
-  Mic,
   AudioLines,
   ArrowUp,
   ChevronDown,
@@ -14,10 +13,10 @@ import {
   User as UserIcon,
   Lock,
   Loader2,
-  Square,
   Trash2,
   Send,
   X,
+  Sparkles,
 } from 'lucide-react';
 
 export type ChatComposerMode = 'bot' | 'user';
@@ -257,257 +256,302 @@ export function ChatComposer({
         onChange={(e) => handleFileChange(e, 'video')}
       />
 
-      {/* Contenedor estilo Imagen 1 */}
-      <div
-        className={`rounded-[24px] bg-[var(--loa-surface)] border transition-colors shadow-xs px-4 pt-3 pb-2.5 flex flex-col gap-2 ${
-          isBotLocked
-            ? 'border-[var(--loa-accent)]/35 bg-[var(--loa-surface-muted)]/60'
-            : 'border-[var(--loa-border)] focus-within:border-[var(--loa-text)]/25'
-        }`}
-      >
-        {/* Fila superior: campo de texto o barra de grabación */}
+      {/* Contenedor estilo Imagen 1 / Grabadora moderna tipo IA */}
+      <AnimatePresence mode="wait">
         {recording ? (
-          <div className="flex items-center justify-between gap-3 py-1">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
-              <span className="text-[13.5px] font-medium text-[var(--loa-text)]">
-                Grabando audio...
-              </span>
-              <span className="text-[12.5px] font-mono text-[var(--loa-text-muted)]">
-                {formatTimer(recordSeconds)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => stopRecording(false)}
-                className="w-8 h-8 rounded-full bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 flex items-center justify-center cursor-pointer"
-                title="Cancelar grabación"
-              >
-                <Trash2 size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => stopRecording(true)}
-                className="w-8 h-8 rounded-full bg-[#111318] dark:bg-white text-white dark:text-[#111318] flex items-center justify-center cursor-pointer"
-                title="Detener y enviar audio"
-              >
-                <Square size={12} fill="currentColor" />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2">
-            {isBotLocked && (
-              <Lock size={14} className="text-[var(--loa-accent)] shrink-0" />
-            )}
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={value}
-              disabled={isBotLocked || busy}
-              onChange={(e) => onChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                isBotLocked
-                  ? 'Modo Bot activo — cambia a Usuario para escribir'
-                  : '¿Cómo puedo ayudarte hoy?'
-              }
-              className="w-full resize-none bg-transparent outline-none text-[14px] text-[var(--loa-text)] placeholder:text-[var(--loa-text-muted)] leading-relaxed disabled:cursor-not-allowed disabled:opacity-75 max-h-32"
+          <motion.div
+            key="ai-recorder"
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.14 } }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            className="relative rounded-[24px] p-[1.5px] overflow-hidden shadow-[0_8px_30px_rgba(99,102,241,0.22)]"
+          >
+            {/* Borde / aurora brillante animada tipo IA */}
+            <motion.div
+              aria-hidden="true"
+              animate={{ backgroundPosition: ['0% 50%', '100% 50%', '0% 50%'] }}
+              transition={{ duration: 4.5, repeat: Infinity, ease: 'linear' }}
+              style={{ backgroundSize: '220% 220%' }}
+              className="absolute inset-0 bg-gradient-to-r from-[#06B6D4] via-[#7C3AED] to-[#EC4899]"
             />
-          </div>
-        )}
 
-        {/* Fila inferior: [+] a la izquierda · [Bot/Usuario ⌄] [Mic] [Audio/Enviar] a la derecha */}
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          {/* Botón + adjuntar */}
-          <div className="relative" ref={attachRef}>
-            <button
-              type="button"
-              disabled={isBotLocked || busy || recording}
-              onClick={() => {
-                setAttachOpen((o) => !o);
-                setModeOpen(false);
-              }}
-              className="w-9 h-9 rounded-full bg-[var(--loa-surface-muted)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text)] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Adjuntar"
-              aria-label="Adjuntar archivo o ubicación"
-            >
-              <motion.span
-                animate={{ rotate: attachOpen ? 45 : 0 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                className="flex items-center justify-center"
-              >
-                <Plus size={18} strokeWidth={1.85} />
-              </motion.span>
-            </button>
+            <div className="relative rounded-[22.5px] bg-[var(--loa-surface)]/95 backdrop-blur-xl px-3.5 py-3 overflow-hidden">
+              {/* Destello suave interior */}
+              <motion.div
+                aria-hidden="true"
+                animate={{ opacity: [0.16, 0.34, 0.16], scale: [1, 1.08, 1] }}
+                transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+                className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 w-56 h-24 rounded-full bg-gradient-to-r from-cyan-400/40 via-violet-500/40 to-fuchsia-400/40 blur-2xl"
+              />
 
-            <AnimatePresence>
-              {attachOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 4, scale: 0.96, transition: { duration: 0.12 } }}
-                  transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                  className="loa-popover absolute bottom-[calc(100%+10px)] left-0 w-48 p-1.5 z-40 origin-bottom-left"
+              <div className="relative z-10 flex items-center justify-between gap-2.5">
+                {/* Botón cancelar */}
+                <button
+                  type="button"
+                  onClick={() => stopRecording(false)}
+                  className="w-9 h-9 rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  title="Cancelar grabación"
+                  aria-label="Cancelar grabación"
                 >
-                  <button
-                    type="button"
-                    onClick={() => docInputRef.current?.click()}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
-                  >
-                    <span className="w-7 h-7 rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                      <FileText size={15} />
+                  <Trash2 size={15} />
+                </button>
+
+                {/* Onda de voz animada + estado + tiempo */}
+                <div className="flex-1 min-w-0 flex items-center justify-center gap-3">
+                  <div className="flex items-center gap-1 h-7 shrink-0" aria-hidden="true">
+                    {[0.45, 0.85, 0.6, 1, 0.72, 0.92, 0.5, 0.8, 0.4].map((peak, idx) => (
+                      <motion.span
+                        key={idx}
+                        animate={{ scaleY: [0.28, peak, 0.34, peak * 0.82, 0.28] }}
+                        transition={{
+                          duration: 0.95 + (idx % 3) * 0.18,
+                          repeat: Infinity,
+                          delay: idx * 0.07,
+                          ease: 'easeInOut',
+                        }}
+                        className="w-[3px] h-6 rounded-full origin-center bg-gradient-to-b from-[#06B6D4] via-[#7C3AED] to-[#EC4899]"
+                      />
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Sparkles size={13} className="text-violet-500 shrink-0 animate-pulse" />
+                    <span className="text-[12.5px] font-semibold bg-gradient-to-r from-[#0891B2] via-[#7C3AED] to-[#DB2777] bg-clip-text text-transparent truncate">
+                      Grabando
                     </span>
-                    Documento
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => camInputRef.current?.click()}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
-                  >
-                    <span className="w-7 h-7 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                      <Camera size={15} />
+                    <span className="text-[12px] font-mono font-semibold text-[var(--loa-text)] tabular-nums">
+                      {formatTimer(recordSeconds)}
                     </span>
-                    Cámara / Foto
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => videoInputRef.current?.click()}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+                  </div>
+                </div>
+
+                {/* Botón enviar audio brillante */}
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => stopRecording(true)}
+                  className="w-9.5 h-9.5 rounded-full bg-gradient-to-br from-[#06B6D4] via-[#7C3AED] to-[#EC4899] text-white shadow-[0_4px_16px_rgba(124,58,237,0.45)] flex items-center justify-center cursor-pointer shrink-0"
+                  title="Enviar audio"
+                  aria-label="Enviar audio"
+                >
+                  <ArrowUp size={18} strokeWidth={2.3} />
+                </motion.button>
+              </div>
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="text-composer"
+            initial={{ opacity: 0, scale: 0.99 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.99, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.16 }}
+            className={`rounded-[24px] bg-[var(--loa-surface)] border transition-colors shadow-xs px-4 pt-3 pb-2.5 flex flex-col gap-2 ${
+              isBotLocked
+                ? 'border-[var(--loa-accent)]/35 bg-[var(--loa-surface-muted)]/60'
+                : 'border-[var(--loa-border)] focus-within:border-[var(--loa-text)]/25'
+            }`}
+          >
+            {/* Fila superior: campo de texto */}
+            <div className="flex items-center gap-2">
+              {isBotLocked && (
+                <Lock size={14} className="text-[var(--loa-accent)] shrink-0" />
+              )}
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={value}
+                disabled={isBotLocked || busy}
+                onChange={(e) => onChange(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  isBotLocked
+                    ? 'Modo Bot activo — cambia a Usuario para escribir'
+                    : '¿Cómo puedo ayudarte hoy?'
+                }
+                className="w-full resize-none bg-transparent outline-none text-[14px] text-[var(--loa-text)] placeholder:text-[var(--loa-text-muted)] leading-relaxed disabled:cursor-not-allowed disabled:opacity-75 max-h-32"
+              />
+            </div>
+
+            {/* Fila inferior: [+] a la izquierda · [Bot/Usuario ⌄] [Audio/Enviar] a la derecha */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              {/* Botón + adjuntar */}
+              <div className="relative" ref={attachRef}>
+                <button
+                  type="button"
+                  disabled={isBotLocked || busy}
+                  onClick={() => {
+                    setAttachOpen((o) => !o);
+                    setModeOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full bg-[var(--loa-surface-muted)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text)] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  title="Adjuntar"
+                  aria-label="Adjuntar archivo o ubicación"
+                >
+                  <motion.span
+                    animate={{ rotate: attachOpen ? 45 : 0 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                    className="flex items-center justify-center"
                   >
-                    <span className="w-7 h-7 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                      <Video size={15} />
-                    </span>
-                    Video
-                  </button>
+                    <Plus size={18} strokeWidth={1.85} />
+                  </motion.span>
+                </button>
+
+                <AnimatePresence>
+                  {attachOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.96, transition: { duration: 0.12 } }}
+                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      className="loa-popover absolute bottom-[calc(100%+10px)] left-0 w-48 p-1.5 z-40 origin-bottom-left"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => docInputRef.current?.click()}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                          <FileText size={15} />
+                        </span>
+                        Documento
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => camInputRef.current?.click()}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                          <Camera size={15} />
+                        </span>
+                        Cámara / Foto
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => videoInputRef.current?.click()}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                          <Video size={15} />
+                        </span>
+                        Video
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachOpen(false);
+                          setLocationModal(true);
+                          fillCurrentGps();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                          <MapPin size={15} />
+                        </span>
+                        Ubicación
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* Controles derechos */}
+              <div className="flex items-center gap-2">
+                {/* Desplegable Modo Bot / Usuario */}
+                <div className="relative" ref={modeRef}>
                   <button
                     type="button"
                     onClick={() => {
+                      setModeOpen((o) => !o);
                       setAttachOpen(false);
-                      setLocationModal(true);
-                      fillCurrentGps();
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] cursor-pointer text-left"
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer ${
+                      isBotLocked
+                        ? 'bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
+                        : 'text-[var(--loa-text-secondary)] hover:bg-[var(--loa-surface-hover)] hover:text-[var(--loa-text)]'
+                    }`}
                   >
-                    <span className="w-7 h-7 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                      <MapPin size={15} />
-                    </span>
-                    Ubicación
+                    {isBotLocked ? <Bot size={14} /> : <UserIcon size={14} />}
+                    <span>{isBotLocked ? 'Bot' : 'Usuario'}</span>
+                    <ChevronDown size={13} className="opacity-70" />
                   </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
 
-          {/* Controles derechos */}
-          <div className="flex items-center gap-2">
-            {/* Desplegable Modo Bot / Usuario */}
-            <div className="relative" ref={modeRef}>
-              <button
-                type="button"
-                onClick={() => {
-                  setModeOpen((o) => !o);
-                  setAttachOpen(false);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer ${
-                  isBotLocked
-                    ? 'bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
-                    : 'text-[var(--loa-text-secondary)] hover:bg-[var(--loa-surface-hover)] hover:text-[var(--loa-text)]'
-                }`}
-              >
-                {isBotLocked ? <Bot size={14} /> : <UserIcon size={14} />}
-                <span>{isBotLocked ? 'Bot' : 'Usuario'}</span>
-                <ChevronDown size={13} className="opacity-70" />
-              </button>
+                  <AnimatePresence>
+                    {modeOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 4, scale: 0.96, transition: { duration: 0.12 } }}
+                        transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                        className="loa-popover absolute bottom-[calc(100%+10px)] right-0 w-52 p-1.5 z-40 origin-bottom-right"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onModeChange('user');
+                            setModeOpen(false);
+                          }}
+                          className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left cursor-pointer transition-colors ${
+                            mode === 'user' ? 'bg-[var(--loa-surface-muted)]' : 'hover:bg-[var(--loa-surface-hover)]'
+                          }`}
+                        >
+                          <UserIcon size={15} className="mt-0.5 text-[var(--loa-text)] shrink-0" />
+                          <div>
+                            <p className="text-[12.5px] font-semibold text-[var(--loa-text)]">Usuario</p>
+                            <p className="text-[11px] text-[var(--loa-text-muted)]">Responder manualmente</p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onModeChange('bot');
+                            setModeOpen(false);
+                          }}
+                          className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left cursor-pointer transition-colors ${
+                            mode === 'bot' ? 'bg-[var(--loa-accent-soft)]' : 'hover:bg-[var(--loa-surface-hover)]'
+                          }`}
+                        >
+                          <Bot size={15} className="mt-0.5 text-[var(--loa-accent)] shrink-0" />
+                          <div>
+                            <p className="text-[12.5px] font-semibold text-[var(--loa-text)]">Bot</p>
+                            <p className="text-[11px] text-[var(--loa-text-muted)]">Bloquea escritura manual</p>
+                          </div>
+                        </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
 
-              <AnimatePresence>
-                {modeOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.96, transition: { duration: 0.12 } }}
-                    transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                    className="loa-popover absolute bottom-[calc(100%+10px)] right-0 w-52 p-1.5 z-40 origin-bottom-right"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onModeChange('user');
-                        setModeOpen(false);
-                      }}
-                      className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left cursor-pointer transition-colors ${
-                        mode === 'user' ? 'bg-[var(--loa-surface-muted)]' : 'hover:bg-[var(--loa-surface-hover)]'
-                      }`}
-                    >
-                      <UserIcon size={15} className="mt-0.5 text-[var(--loa-text)] shrink-0" />
-                      <div>
-                        <p className="text-[12.5px] font-semibold text-[var(--loa-text)]">Usuario</p>
-                        <p className="text-[11px] text-[var(--loa-text-muted)]">Responder manualmente</p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onModeChange('bot');
-                        setModeOpen(false);
-                      }}
-                      className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left cursor-pointer transition-colors ${
-                        mode === 'bot' ? 'bg-[var(--loa-accent-soft)]' : 'hover:bg-[var(--loa-surface-hover)]'
-                      }`}
-                    >
-                      <Bot size={15} className="mt-0.5 text-[var(--loa-accent)] shrink-0" />
-                      <div>
-                        <p className="text-[12.5px] font-semibold text-[var(--loa-text)]">Bot</p>
-                        <p className="text-[11px] text-[var(--loa-text-muted)]">Bloquea escritura manual</p>
-                      </div>
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                {/* Botón principal circular oscuro: Audio si está vacío, Enviar si hay texto */}
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  disabled={isBotLocked || busy}
+                  onClick={() => {
+                    if (hasText) {
+                      onSendText();
+                    } else {
+                      startRecording();
+                    }
+                  }}
+                  className="w-9.5 h-9.5 rounded-full bg-[#1F2124] dark:bg-white text-white dark:text-[#111318] flex items-center justify-center shadow-sm transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  title={hasText ? 'Enviar mensaje' : 'Grabar audio'}
+                  aria-label={hasText ? 'Enviar mensaje' : 'Grabar audio'}
+                >
+                  {busy ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : hasText ? (
+                    <ArrowUp size={18} strokeWidth={2.2} />
+                  ) : (
+                    <AudioLines size={18} strokeWidth={1.9} />
+                  )}
+                </motion.button>
+              </div>
             </div>
-
-            {/* Ícono micrófono */}
-            <button
-              type="button"
-              disabled={isBotLocked || busy}
-              onClick={() => (recording ? stopRecording(true) : startRecording())}
-              className="w-8.5 h-8.5 rounded-full text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)] hover:bg-[var(--loa-surface-hover)] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Grabar nota de voz"
-              aria-label="Grabar nota de voz"
-            >
-              <Mic size={17} strokeWidth={1.75} />
-            </button>
-
-            {/* Botón principal circular oscuro: Audio si está vacío, Enviar si hay texto */}
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.92 }}
-              disabled={isBotLocked || busy}
-              onClick={() => {
-                if (hasText) {
-                  onSendText();
-                } else if (recording) {
-                  stopRecording(true);
-                } else {
-                  startRecording();
-                }
-              }}
-              className="w-9.5 h-9.5 rounded-full bg-[#1F2124] dark:bg-white text-white dark:text-[#111318] flex items-center justify-center shadow-sm transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              title={hasText ? 'Enviar mensaje' : 'Enviar audio'}
-              aria-label={hasText ? 'Enviar mensaje' : 'Enviar audio'}
-            >
-              {busy ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : hasText ? (
-                <ArrowUp size={18} strokeWidth={2.2} />
-              ) : (
-                <AudioLines size={18} strokeWidth={1.9} />
-              )}
-            </motion.button>
-          </div>
-        </div>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modal Ubicación */}
       <AnimatePresence>
