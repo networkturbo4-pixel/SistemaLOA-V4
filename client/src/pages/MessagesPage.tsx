@@ -47,6 +47,8 @@ import {
   MapPin,
   Bell,
   BellOff,
+  ExternalLink,
+  List as ListIcon,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { useAuth } from '../context/AuthContext';
@@ -246,6 +248,57 @@ function getConvPreview(c: OctuviaConversation): string {
     if (txt) return txt;
   }
   return 'Sin mensajes recientes';
+}
+
+function getInteractiveMeta(m: OctuviaMessage): {
+  buttons: { id: string; title: string }[];
+  listButton?: string;
+  listRows: { id: string; title: string; description?: string }[];
+  ctaUrl?: { displayText: string; url: string };
+} | null {
+  const anyM = m as Record<string, any>;
+  const inter = anyM.interactive || anyM.payload?.interactive;
+  if (!inter || typeof inter !== 'object') return null;
+
+  const buttons: { id: string; title: string }[] = Array.isArray(inter.action?.buttons)
+    ? inter.action.buttons
+        .map((b: any, i: number) => ({
+          id: String(b?.reply?.id || b?.id || i),
+          title: String(b?.reply?.title || b?.title || '').trim(),
+        }))
+        .filter((b: { title: string }) => b.title)
+    : [];
+
+  const listRows: { id: string; title: string; description?: string }[] = [];
+  if (Array.isArray(inter.action?.sections)) {
+    for (const sec of inter.action.sections) {
+      if (!Array.isArray(sec?.rows)) continue;
+      for (const row of sec.rows) {
+        if (!row?.title) continue;
+        listRows.push({
+          id: String(row.id || row.title),
+          title: String(row.title),
+          description: row.description ? String(row.description) : undefined,
+        });
+      }
+    }
+  }
+
+  let ctaUrl: { displayText: string; url: string } | undefined;
+  if (inter.type === 'cta_url' && inter.action?.parameters?.url) {
+    ctaUrl = {
+      displayText: String(inter.action.parameters.display_text || 'Abrir enlace'),
+      url: String(inter.action.parameters.url),
+    };
+  }
+
+  if (buttons.length === 0 && listRows.length === 0 && !ctaUrl) return null;
+  return {
+    buttons,
+    listButton: inter.action?.button ? String(inter.action.button) : undefined,
+    listRows,
+    ctaUrl,
+  };
 }
 
 function getMessageText(m: OctuviaMessage): string {
@@ -1999,6 +2052,57 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                                       </div>
                                     </div>
                                   )}
+
+                                  {/* Botones interactivos / Lista / CTA URL */}
+                                  {(() => {
+                                    const inter = getInteractiveMeta(m);
+                                    if (!inter) return null;
+                                    return (
+                                      <div className="flex flex-col gap-1.5 w-full min-w-[210px] max-w-[300px]">
+                                        {inter.buttons.length > 0 && (
+                                          <div className="flex flex-col gap-1">
+                                            {inter.buttons.map((btn) => (
+                                              <div
+                                                key={btn.id}
+                                                className="px-3 py-2 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] text-center text-[12.5px] font-semibold text-[var(--loa-accent)] shadow-xs"
+                                              >
+                                                {btn.title}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                        {inter.listRows.length > 0 && (
+                                          <div className="rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-xs overflow-hidden divide-y divide-[var(--loa-border)]">
+                                            {inter.listButton && (
+                                              <div className="px-3 py-2 bg-[var(--loa-surface-muted)]/60 flex items-center justify-center gap-1.5 text-[12px] font-semibold text-[var(--loa-accent)]">
+                                                <ListIcon size={13} />
+                                                {inter.listButton}
+                                              </div>
+                                            )}
+                                            {inter.listRows.slice(0, 6).map((row) => (
+                                              <div key={row.id} className="px-3 py-2 text-left">
+                                                <p className="text-[12.5px] font-medium text-[var(--loa-text)] truncate">{row.title}</p>
+                                                {row.description && (
+                                                  <p className="text-[11px] text-[var(--loa-text-muted)] truncate">{row.description}</p>
+                                                )}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                        {inter.ctaUrl && (
+                                          <a
+                                            href={inter.ctaUrl.url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="px-3 py-2 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] flex items-center justify-center gap-1.5 text-[12.5px] font-semibold text-[var(--loa-accent)] shadow-xs"
+                                          >
+                                            <ExternalLink size={13} />
+                                            {inter.ctaUrl.displayText}
+                                          </a>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
 
                                   {/* Reacciones debajo del contenido */}
                                   {mergedReactions.length > 0 && (
