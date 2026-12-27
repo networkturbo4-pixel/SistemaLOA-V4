@@ -13,6 +13,7 @@ import { ServicesPage } from './pages/ServicesPage';
 import { InstallationsPage } from './pages/InstallationsPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { MessagesPage } from './pages/MessagesPage';
+import { AutomationPage } from './pages/AutomationPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PublicDocumentPage } from './pages/PublicDocumentPage';
 import { ClientPortalPage, type ClientPortalSession } from './pages/ClientPortalPage';
@@ -254,6 +255,9 @@ export function App() {
                     key={user.tenantId}
                     onGoToSettings={() => setPage('settings')}
                   />
+                )}
+                {page === 'automation' && (
+                  <AutomationPage key={user.tenantId} />
                 )}
                 {page === 'settings' && (
                   <SettingsPage key={user.tenantId} settings={settings} onSave={handleSaveSettings} />
