@@ -394,6 +394,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
   const [forwarding, setForwarding] = useState(false);
   const [localReactions, setLocalReactions] = useState<Record<string, string[]>>({});
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const threadScrollRef = useRef<HTMLDivElement | null>(null);
   const [browserNotifEnabled, setBrowserNotifEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('loa_msg_browser_notif') === '1';
@@ -987,13 +988,42 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
       setContextMenu(null);
       setReactPickerId(null);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (contextMenu) {
+        setContextMenu(null);
+      } else if (reactPickerId) {
+        setReactPickerId(null);
+      } else if (forwardMsg) {
+        setForwardMsg(null);
+      } else if (selectionMode) {
+        setSelectionMode(false);
+        setSelectedMsgIds([]);
+      } else if (activeConv) {
+        setActiveConv(null);
+      }
+    };
     window.addEventListener('click', closeAll);
     window.addEventListener('scroll', closeAll, true);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('click', closeAll);
       window.removeEventListener('scroll', closeAll, true);
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [contextMenu, reactPickerId, forwardMsg, selectionMode, activeConv]);
+
+  // Siempre desplazar al último mensaje al abrir un chat o cargar mensajes
+  useEffect(() => {
+    if (!activeConv || loadingThread) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = threadScrollRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeConv?.id, loadingThread, threadMessages.length]);
 
   const handleSendReply = async (e: FormEvent) => {
     e.preventDefault();
@@ -1416,9 +1446,9 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
           TAB 1: BANDEJA / CONVERSACIONES (sin pestañas arriba)
           ========================================= */}
       {tab === 'inbox' && (
-        <div className="loa-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-112px)] lg:h-[calc(100dvh-40px)] min-h-0">
-          {/* Columna izquierda: canales/redes + toolbar en 1 línea + cards modernos */}
-          <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[var(--loa-border)] flex flex-col min-w-0 min-h-0 h-full bg-[var(--loa-bg)]/35 ${activeConv ? 'hidden lg:flex' : 'flex'}`}>
+        <div className="loa-card overflow-hidden flex flex-col lg:flex-row h-[calc(100dvh-112px)] lg:h-[calc(100dvh-40px)] min-h-0">
+          {/* Columna izquierda más angosta: canales/redes + toolbar en 1 línea + cards modernos */}
+          <div className={`lg:w-[320px] xl:w-[340px] lg:shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--loa-border)] flex flex-col min-w-0 min-h-0 h-full bg-[var(--loa-bg)]/35 ${activeConv ? 'hidden lg:flex' : 'flex'}`}>
             {/* Pestañas de redes / canales (solo íconos) */}
             <div className="px-3 py-2.5 border-b border-[var(--loa-border)] bg-[var(--loa-surface)] shrink-0">
               <div className="grid grid-cols-6 gap-1.5">
@@ -1612,7 +1642,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
           </div>
 
           {/* Hilo activo */}
-          <div className={`lg:col-span-8 flex flex-col min-w-0 min-h-0 h-full ${activeConv ? 'flex' : 'hidden lg:flex'}`}>
+          <div className={`flex-1 flex flex-col min-w-0 min-h-0 h-full ${activeConv ? 'flex' : 'hidden lg:flex'}`}>
             {!activeConv ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2 text-[var(--loa-text-muted)]" style={threadSurfaceStyle}>
                 <MessageSquare size={28} strokeWidth={1.5} />
@@ -1824,6 +1854,7 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
                 )}
 
                 <div
+                  ref={threadScrollRef}
                   className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[var(--loa-bg)]/40"
                   style={threadSurfaceStyle}
                 >
