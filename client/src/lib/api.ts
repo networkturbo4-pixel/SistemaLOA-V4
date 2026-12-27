@@ -32,7 +32,27 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(data?.error || `Error ${res.status}`, res.status);
+    const rawErr = data?.error ?? data?.message;
+    let errMsg = `Error ${res.status}`;
+    if (typeof rawErr === 'string' && rawErr.trim()) {
+      errMsg = rawErr;
+    } else if (rawErr && typeof rawErr === 'object') {
+      const obj = rawErr as Record<string, unknown>;
+      if (typeof obj.message === 'string' && obj.message.trim()) {
+        errMsg = obj.message;
+      } else if (typeof obj.detail === 'string' && obj.detail.trim()) {
+        errMsg = obj.detail;
+      } else if (typeof obj.error === 'string' && obj.error.trim()) {
+        errMsg = obj.error;
+      } else if (Array.isArray(obj.details) && obj.details.length > 0) {
+        errMsg = obj.details
+          .map((d) => (typeof d === 'string' ? d : (d as Record<string, unknown>)?.message || JSON.stringify(d)))
+          .join(' · ');
+      } else {
+        errMsg = JSON.stringify(rawErr);
+      }
+    }
+    throw new ApiError(errMsg, res.status);
   }
   return data as T;
 }
