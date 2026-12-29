@@ -17,6 +17,7 @@ import {
   Check,
   Sparkles,
   FileCheck2,
+  MapPin,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { useAuth } from '../context/AuthContext';
@@ -39,6 +40,7 @@ import { CustomSelect } from '../components/CustomSelect';
 import { MobileCollapsibleCard } from '../components/MobileCollapsibleCard';
 import { TableSelectionBar } from '../components/TableSelectionBar';
 import { ClientDocumentsModal, type ClientDocTab } from '../components/ClientDocumentsModal';
+import { MapLocationPickerModal } from '../components/MapLocationPickerModal';
 import { DatePicker } from '../components/DatePicker';
 import { GlobalCheckbox } from '../components/GlobalCheckbox';
 import { ColorPicker } from '../components/ColorPicker';
@@ -122,6 +124,7 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [docModalClient, setDocModalClient] = useState<ClientItem | null>(null);
   const [docModalTab, setDocModalTab] = useState<ClientDocTab>('receipt');
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
 
   const openClientDoc = (client: ClientItem, docTab: ClientDocTab) => {
     setDocModalClient(client);
@@ -1495,6 +1498,30 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
                     />
                   </div>
 
+                  {/* Card Ubicación en Mapa */}
+                  <button
+                    type="button"
+                    onClick={() => setMapPickerOpen(true)}
+                    className="w-full p-3 rounded-2xl border border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/45 hover:bg-[var(--loa-surface-hover)] hover:border-[var(--loa-accent)]/60 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                        <MapPin size={17} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[12.5px] font-semibold text-[var(--loa-text)] truncate">
+                          Ubicación exacta en mapa
+                        </p>
+                        <p className="text-[11px] text-[var(--loa-text-muted)] font-mono truncate">
+                          {actForm.gpsCoords || 'Buscar dirección o colocar pin GPS'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--loa-surface)] border border-[var(--loa-border)] text-[11px] font-semibold text-[var(--loa-accent)]">
+                      {actForm.gpsCoords ? 'Cambiar pin' : 'Abrir mapa'}
+                    </span>
+                  </button>
+
                   <div>
                     <label className={labelCls}>Servicio contratado</label>
                     <CustomSelect
@@ -1656,6 +1683,30 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
         receiptConfig={receiptCfg}
         contractConfig={contractCfg}
         onClose={() => setDocModalClient(null)}
+      />
+      <MapLocationPickerModal
+        open={mapPickerOpen}
+        initialCoords={actForm.gpsCoords}
+        initialAddress={form.address || actForm.installAddress}
+        initialCity={form.city}
+        initialNeighborhood={form.neighborhood || actForm.district}
+        onClose={() => setMapPickerOpen(false)}
+        onConfirm={(loc) => {
+          const nextForm = {
+            ...form,
+            address: loc.address || form.address,
+            neighborhood: loc.neighborhood || form.neighborhood,
+            city: loc.city || form.city,
+          };
+          setForm(nextForm);
+          setActForm((prev) => ({
+            ...prev,
+            installAddress: loc.address || prev.installAddress,
+            district: loc.neighborhood || prev.district,
+            gpsCoords: loc.coords,
+          }));
+          showToast(`Ubicación fijada: ${loc.coords}`, 'success');
+        }}
       />
     </div>
   );
