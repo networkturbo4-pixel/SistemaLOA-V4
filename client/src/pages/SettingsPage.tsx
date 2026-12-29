@@ -265,6 +265,11 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
   // Backup & updates state
   const [version, setVersion] = useState('4.0.0');
   const [backupLogs, setBackupLogs] = useState<BackupLog[]>([]);
+  const [backupSubTab, setBackupSubTab] = useState<'changelog' | 'backups'>('changelog');
+  const [changelog, setChangelog] = useState<
+    { shortHash: string; hash: string; message: string; author: string; date: string | null; url: string }[]
+  >([]);
+  const [changelogLoading, setChangelogLoading] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
@@ -275,11 +280,16 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
     repo: string;
     branch: string;
     localCommit: string | null;
+    localMessage?: string;
+    localAuthor?: string;
+    localDate?: string | null;
     remoteCommit?: string | null;
     remoteMessage?: string;
+    remoteAuthor?: string;
     remoteDate?: string | null;
     updateAvailable?: boolean;
     compareUrl?: string;
+    commitUrl?: string;
     checkedAt?: string;
   } | null>(null);
 
@@ -334,7 +344,15 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
           repo: bkpRes.repo || 'networkturbo4-pixel/SistemaLOA-V4',
           branch: bkpRes.branch || 'main',
           localCommit: bkpRes.localCommit ?? null,
+          localMessage: (bkpRes as any).localMessage || '',
+          localAuthor: (bkpRes as any).localAuthor || '',
+          localDate: (bkpRes as any).localDate || null,
         }));
+        setChangelogLoading(true);
+        apiRequest<{ commits: typeof changelog }>('/backups/changelog')
+          .then((cl) => setChangelog(Array.isArray(cl.commits) ? cl.commits : []))
+          .catch(() => setChangelog([]))
+          .finally(() => setChangelogLoading(false));
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error cargando configuración', 'error');
@@ -735,6 +753,24 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
         await apiRequest(`/connections/${conn.id}`, { method: 'DELETE' });
         await loadSettingsData();
         showToast('Conexión eliminada', 'success');
+      },
+    });
+  };
+
+  const handleDeleteBackup = (id: string, filename: string) => {
+    confirmAction({
+      title: 'Eliminar registro de backup',
+      description: `¿Seguro que deseas eliminar "${filename}" del historial de backups?`,
+      confirmText: 'Eliminar',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await apiRequest(`/backups/${id}`, { method: 'DELETE' });
+          setBackupLogs((prev) => prev.filter((b) => b.id !== id));
+          showToast('Backup eliminado del historial', 'success');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'No se pudo eliminar el backup', 'error');
+        }
       },
     });
   };
@@ -2657,139 +2693,268 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
           {/* TAB 6: ACTUALIZACIÓN Y BACKUP */}
           {tab === 'backup' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="loa-card p-6 space-y-3 min-w-0">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="text-[12.5px] text-[var(--loa-text-muted)]">Versión instalada</p>
-                      <p className="text-[22px] font-semibold text-[var(--loa-text)] mt-0.5 tabular-nums">
+              {/* Panel principal moderno de versión, commit, rama y acciones */}
+              <div className="loa-card p-5 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[24px] font-bold tracking-tight text-[var(--loa-text)] tabular-nums leading-none">
                         v{version}
-                      </p>
-                      <p className="text-[12.5px] text-[var(--loa-text-secondary)] mt-1 truncate">
-                        {dbStatus?.message || 'PostgreSQL activo'}
-                      </p>
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] text-[var(--loa-text-secondary)]">
+                        {dbStatus?.message || 'Base de datos activa'}
+                      </span>
+                      {updateInfo?.checkedAt && (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                            updateInfo.updateAvailable
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {updateInfo.updateAvailable ? 'Actualización disponible' : 'Sistema al día'}
+                        </span>
+                      )}
                     </div>
+                    <p className="text-[12.5px] text-[var(--loa-text-muted)] truncate">
+                      {updateInfo?.repo || 'networkturbo4-pixel/SistemaLOA-V4'}
+                    </p>
+                  </div>
+
+                  {/* Botones compactos: Verificar, Actualizar, Exportar JSON, Restaurar */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
+                      type="button"
                       onClick={handleCheckUpdate}
                       disabled={checkingUpdate}
-                      className="h-9 px-4 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-2 cursor-pointer shrink-0 disabled:opacity-60"
+                      className="h-9 px-3.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw size={14} className={checkingUpdate ? 'animate-spin' : ''} />
                       Verificar
                     </button>
-                  </div>
-
-                  {updateInfo && (
-                    <div className="pt-3 border-t border-[var(--loa-border)] space-y-1.5 text-[12px]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[var(--loa-text-muted)] truncate">
-                          {updateInfo.repo} ({updateInfo.branch})
-                        </span>
-                        {updateInfo.checkedAt && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-medium ${
-                              updateInfo.updateAvailable
-                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                            }`}
-                          >
-                            {updateInfo.updateAvailable ? 'Actualización disponible' : 'Al día'}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[var(--loa-text-secondary)] font-mono">
-                        Local: {updateInfo.localCommit ? updateInfo.localCommit.slice(0, 7) : 'N/A'}
-                        {updateInfo.remoteCommit ? ` · GitHub: ${updateInfo.remoteCommit.slice(0, 7)}` : ''}
-                      </p>
-                      {updateInfo.remoteMessage && (
-                        <p className="text-[var(--loa-text-muted)] truncate">
-                          Último commit: {updateInfo.remoteMessage}
-                        </p>
-                      )}
-                      {updateInfo.updateAvailable && (
-                        <div className="pt-2 flex flex-wrap items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={handleApplyUpdate}
-                            disabled={applyingUpdate}
-                            className={`!h-9 !px-3.5 !text-[12.5px] ${primaryBtn.className}`}
-                            style={primaryBtn.style}
-                          >
-                            <Download size={14} className={applyingUpdate ? 'animate-bounce' : ''} />
-                            {applyingUpdate ? 'Actualizando...' : 'Actualizar ahora'}
-                          </button>
-                          <code className="px-2 py-1 rounded-lg bg-[var(--loa-surface-muted)] text-[11.5px] text-[var(--loa-text)]">
-                            bash scripts/update-production.sh
-                          </code>
-                          {updateInfo.compareUrl && (
-                            <a
-                              href={updateInfo.compareUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-[var(--loa-accent)] hover:underline font-medium"
-                            >
-                              Ver cambios
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="loa-card p-6 flex flex-wrap items-center justify-between gap-3 min-w-0">
-                  <div className="min-w-0">
-                    <p className="text-[14.5px] font-semibold text-[var(--loa-text)]">
-                      Copia de seguridad del tenant
-                    </p>
-                    <p className="text-[12.5px] text-[var(--loa-text-muted)] mt-0.5">
-                      Exporta o restaura configuración, roles y datos.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button onClick={handleExportBackup} className={primaryBtn.className} style={primaryBtn.style}>
+                    {updateInfo?.updateAvailable && (
+                      <button
+                        type="button"
+                        onClick={handleApplyUpdate}
+                        disabled={applyingUpdate}
+                        className={`!h-9 !px-3.5 !text-[12.5px] ${primaryBtn.className}`}
+                        style={primaryBtn.style}
+                      >
+                        <Download size={14} className={applyingUpdate ? 'animate-bounce' : ''} />
+                        {applyingUpdate ? 'Actualizando...' : 'Actualizar ahora'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleExportBackup}
+                      className="h-9 px-3.5 rounded-xl bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] hover:opacity-90 text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
                       <Download size={14} />
                       Exportar JSON
                     </button>
-                    <label className="h-10 px-3.5 rounded-xl border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-2 cursor-pointer">
+                    <label className="h-9 px-3.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] inline-flex items-center gap-1.5 cursor-pointer">
                       <Upload size={14} />
                       Restaurar
                       <input type="file" accept="application/json" onChange={handleRestoreBackup} className="hidden" />
                     </label>
                   </div>
                 </div>
+
+                {/* Grid de metadatos: Rama, Commit Local, Commit GitHub */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/35">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--loa-text-muted)]">
+                      Rama activa
+                    </p>
+                    <p className="text-[13.5px] font-mono font-semibold text-[var(--loa-text)] mt-1">
+                      {updateInfo?.branch || 'main'}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/35">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--loa-text-muted)]">
+                      Commit local
+                    </p>
+                    <p className="text-[13.5px] font-mono font-semibold text-[var(--loa-text)] mt-1">
+                      {updateInfo?.localCommit ? updateInfo.localCommit.slice(0, 7) : 'N/A'}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/35">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--loa-text-muted)]">
+                      Commit en GitHub
+                    </p>
+                    <p className="text-[13.5px] font-mono font-semibold text-[var(--loa-text)] mt-1">
+                      {updateInfo?.remoteCommit ? updateInfo.remoteCommit.slice(0, 7) : 'Sin verificar'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Detalle de la actualización / último commit */}
+                {(updateInfo?.remoteMessage || updateInfo?.localMessage) && (
+                  <div
+                    className={`p-4 rounded-xl border space-y-1.5 ${
+                      updateInfo.updateAvailable
+                        ? 'border-amber-500/35 bg-amber-500/5'
+                        : 'border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/25'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--loa-text-muted)]">
+                        {updateInfo.updateAvailable
+                          ? '¿Qué incluye esta actualización?'
+                          : 'Último cambio instalado'}
+                      </p>
+                      {(updateInfo.compareUrl || updateInfo.commitUrl) && (
+                        <a
+                          href={updateInfo.compareUrl || updateInfo.commitUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[12px] font-medium text-[var(--loa-accent)] hover:underline"
+                        >
+                          Ver cambios en GitHub
+                        </a>
+                      )}
+                    </div>
+                    <p className="text-[13.5px] font-medium text-[var(--loa-text)] leading-snug">
+                      {updateInfo.remoteMessage || updateInfo.localMessage}
+                    </p>
+                    {(updateInfo.remoteAuthor || updateInfo.remoteDate || updateInfo.localAuthor || updateInfo.localDate) && (
+                      <p className="text-[11.5px] text-[var(--loa-text-muted)]">
+                        {updateInfo.remoteAuthor || updateInfo.localAuthor}
+                        {(updateInfo.remoteDate || updateInfo.localDate)
+                          ? ` · ${new Date(updateInfo.remoteDate || updateInfo.localDate || '').toLocaleString('es-PE')}`
+                          : ''}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
+              {/* Pestañas: Historial de cambios / Historial de backups */}
               <div className="loa-card overflow-hidden">
-                <div className="px-5 py-3 border-b border-[var(--loa-border)] text-[12px] font-medium text-[var(--loa-text-muted)]">
-                  Historial de backups
+                <div className="px-4 py-2.5 border-b border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--loa-surface-muted)]/25">
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[var(--loa-surface-muted)] border border-[var(--loa-border)]">
+                    <button
+                      type="button"
+                      onClick={() => setBackupSubTab('changelog')}
+                      className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition-colors ${
+                        backupSubTab === 'changelog'
+                          ? 'bg-[var(--loa-surface)] text-[var(--loa-text)] shadow-xs'
+                          : 'text-[var(--loa-text-muted)] hover:text-[var(--loa-text)]'
+                      }`}
+                    >
+                      Historial de cambios ({changelog.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBackupSubTab('backups')}
+                      className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition-colors ${
+                        backupSubTab === 'backups'
+                          ? 'bg-[var(--loa-surface)] text-[var(--loa-text)] shadow-xs'
+                          : 'text-[var(--loa-text-muted)] hover:text-[var(--loa-text)]'
+                      }`}
+                    >
+                      Historial de backups ({backupLogs.length})
+                    </button>
+                  </div>
                 </div>
-                {backupLogs.length === 0 ? (
-                  <div className="py-14 px-6 flex flex-col items-center text-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-[var(--loa-surface-muted)] flex items-center justify-center text-[var(--loa-text-muted)]">
-                      <DatabaseBackup size={22} strokeWidth={1.65} />
+
+                {backupSubTab === 'changelog' ? (
+                  changelogLoading ? (
+                    <div className="py-12 flex items-center justify-center">
+                      <Loader2 size={20} className="animate-spin text-[var(--loa-text-muted)]" />
                     </div>
-                    <p className="text-[14px] font-medium text-[var(--loa-text)]">
+                  ) : changelog.length === 0 ? (
+                    <div className="py-12 px-6 text-center text-[13px] text-[var(--loa-text-muted)]">
+                      No hay commits disponibles para mostrar.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[var(--loa-border)]">
+                      {changelog.map((c, idx) => (
+                        <div
+                          key={c.hash || idx}
+                          className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--loa-surface-hover)]/40 transition-colors"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] font-mono text-[11px] font-semibold text-[var(--loa-text)]">
+                                {c.shortHash}
+                              </span>
+                              {idx === 0 && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold">
+                                  Actual
+                                </span>
+                              )}
+                              <p className="text-[13px] font-medium text-[var(--loa-text)] truncate">
+                                {c.message}
+                              </p>
+                            </div>
+                            <p className="text-[11.5px] text-[var(--loa-text-muted)]">
+                              {c.author}
+                              {c.date ? ` · ${new Date(c.date).toLocaleString('es-PE')}` : ''}
+                            </p>
+                          </div>
+                          {c.url && (
+                            <a
+                              href={c.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[12px] font-medium text-[var(--loa-accent)] hover:underline shrink-0"
+                            >
+                              Ver commit
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : backupLogs.length === 0 ? (
+                  <div className="py-12 px-6 flex flex-col items-center text-center gap-2.5">
+                    <div className="w-11 h-11 rounded-2xl bg-[var(--loa-surface-muted)] flex items-center justify-center text-[var(--loa-text-muted)]">
+                      <DatabaseBackup size={20} strokeWidth={1.65} />
+                    </div>
+                    <p className="text-[13.5px] font-medium text-[var(--loa-text)]">
                       Aún no tienes backups registrados
                     </p>
-                    <button onClick={handleExportBackup} className={primaryBtn.className} style={primaryBtn.style}>
-                      <Download size={14} />
-                      Crear primer backup
-                    </button>
+                    <p className="text-[12px] text-[var(--loa-text-muted)]">
+                      Pulsa <strong>Exportar JSON</strong> arriba para crear tu primera copia de seguridad.
+                    </p>
                   </div>
                 ) : (
                   <div className="divide-y divide-[var(--loa-border)]">
                     {backupLogs.map((b) => (
-                      <div key={b.id} className="px-5 py-3.5 flex items-center justify-between gap-4 min-w-0">
-                        <div className="min-w-0">
-                          <p className="text-[13.5px] font-medium text-[var(--loa-text)] truncate">{b.filename}</p>
-                          <p className="text-[12px] text-[var(--loa-text-muted)]">
-                            {b.type} · {(b.sizeBytes / 1024).toFixed(1)} KB · {b.createdBy}
+                      <div
+                        key={b.id}
+                        className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--loa-surface-hover)]/40 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <p className="text-[13.5px] font-medium text-[var(--loa-text)] truncate">
+                              {b.filename}
+                            </p>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                                b.type === 'RESTORE'
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                                  : 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                              }`}
+                            >
+                              {b.type}
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] text-[var(--loa-text-muted)] mt-0.5">
+                            {(b.sizeBytes / 1024).toFixed(1)} KB · {b.createdBy} ·{' '}
+                            {new Date(b.createdAt).toLocaleString('es-PE')}
                           </p>
                         </div>
-                        <span className="text-[12px] text-[var(--loa-text-muted)] whitespace-nowrap">
-                          {new Date(b.createdAt).toLocaleString('es-ES')}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBackup(b.id, b.filename)}
+                          className="p-2 rounded-xl text-[var(--loa-text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0 transition-colors"
+                          title="Eliminar backup"
+                          aria-label={`Eliminar ${b.filename}`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
                       </div>
                     ))}
                   </div>

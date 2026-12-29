@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 const router = Router();
-const APP_VERSION = '4.0.0';
+const APP_VERSION = '4.2.23';
 const DEFAULT_GITHUB_REPO = 'networkturbo4-pixel/SistemaLOA-V4';
 const DEFAULT_GITHUB_BRANCH = 'cpanel-mysql';
 
@@ -33,9 +33,23 @@ function getLocalCommit(): string | null {
   }
 }
 
+function getLocalCommitMeta(): { message: string; author: string; date: string | null } {
+  try {
+    const out = execFileSync('git', ['log', '-1', '--pretty=%s|||%an|||%aI'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    const [message, author, date] = out.split('|||');
+    return { message: message || '', author: author || '', date: date || null };
+  } catch {
+    return { message: '', author: '', date: null };
+  }
+}
+
 router.get('/', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
   const tenantId = req.user!.tenantId;
   const { repo, branch } = getUpdateConfig();
+  const localMeta = getLocalCommitMeta();
   const logs = await prisma.backupLog.findMany({
     where: { tenantId },
     orderBy: { createdAt: 'desc' },
@@ -48,6 +62,9 @@ router.get('/', requireAuth, requirePermission('backups.gestionar'), async (req:
     repo,
     branch,
     localCommit: getLocalCommit(),
+    localMessage: localMeta.message,
+    localAuthor: localMeta.author,
+    localDate: localMeta.date,
     lastCheckedAt: new Date().toISOString(),
     updateAvailable: false,
     logs,
@@ -308,6 +325,46 @@ router.post('/restore', requireAuth, requirePermission('backups.gestionar'), asy
   });
 
   res.json({ ok: true, message: 'Backup restaurado correctamente en este tenant.' });
+});
+
+router.delete('/:id', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const id = String(req.params.id);
+  const deleted = await prisma.backupLog.deleteMany({ where: { id, tenantId } });
+  if (deleted.count === 0) {
+    res.status(404).json({ error: 'Backup no encontrado.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+router.get('/changelog', requireAuth, requirePermission('backups.gestionar'), async (_req: AuthRequest, res) => {
+  const { branch, repo } = getUpdateConfig();
+  try {
+    const out = execFileSync('git', ['log', '-n', '30', '--pretty=%h|||%H|||%s|||%an|||%aI'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+
+    const commits = out
+      ? out.split('\n').map((line) => {
+          const [shortHash, hash, message, author, date] = line.split('|||');
+          return {
+            shortHash: shortHash || '',
+            hash: hash || '',
+            message: message || '',
+            author: author || '',
+            date: date || null,
+            url: hash ? `https://github.com/${repo}/commit/${hash}` : '',
+          };
+        })
+      : [];
+
+    res.json({ version: APP_VERSION, branch, repo, commits });
+  } catch {
+    res.json({ version: APP_VERSION, branch, repo, commits: [] });
+  }
 });
 
 export default router;
