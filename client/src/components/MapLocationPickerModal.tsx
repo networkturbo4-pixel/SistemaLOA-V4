@@ -7,14 +7,15 @@ import {
   X,
   Check,
   Loader2,
-  ExternalLink,
   Layers,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
+import { apiRequest } from '../lib/api';
 
 declare global {
   interface Window {
     L?: any;
+    google?: any;
   }
 }
 
@@ -44,6 +45,34 @@ const LEAFLET_CSS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
 const LEAFLET_JS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
 
 let leafletPromise: Promise<any> | null = null;
+const gmapsPromises = new Map<string, Promise<any>>();
+
+function loadGoogleMaps(apiKey: string): Promise<any> {
+  if (typeof window !== 'undefined' && window.google?.maps?.places) {
+    return Promise.resolve(window.google.maps);
+  }
+  const existing = gmapsPromises.get(apiKey);
+  if (existing) return existing;
+
+  const p = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&language=es&region=PE`;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      if (window.google?.maps) resolve(window.google.maps);
+      else reject(new Error('Google Maps no se inicializó.'));
+    };
+    script.onerror = () => {
+      gmapsPromises.delete(apiKey);
+      reject(new Error('No se pudo cargar Google Maps JS API.'));
+    };
+    document.head.appendChild(script);
+  });
+
+  gmapsPromises.set(apiKey, p);
+  return p;
+}
 
 function loadLeaflet(): Promise<any> {
   if (typeof window !== 'undefined' && window.L) return Promise.resolve(window.L);
@@ -89,6 +118,24 @@ function parseCoords(raw?: string): { lat: number; lng: number } | null {
   return { lat, lng };
 }
 
+function extractGoogleAddressParts(components: any[], formatted?: string) {
+  const find = (types: string[]) =>
+    components.find((c) => types.some((t) => c.types?.includes(t)))?.long_name || '';
+
+  const route = find(['route']);
+  const streetNumber = find(['street_number']);
+  const streetLine = [route, streetNumber].filter(Boolean).join(' ').trim();
+  const address =
+    streetLine || String(formatted || '').split(',').slice(0, 2).join(', ').trim();
+
+  const neighborhood =
+    find(['sublocality_level_1', 'sublocality', 'neighborhood', 'administrative_area_level_3']) || '';
+  const city =
+    find(['locality', 'administrative_area_level_2', 'administrative_area_level_1']) || '';
+
+  return { address, neighborhood, city };
+}
+
 export function MapLocationPickerModal({
   open,
   initialCoords,
@@ -102,10 +149,16 @@ export function MapLocationPickerModal({
   const primaryBtn = getButtonClasses();
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Refs for both engines
   const mapRef = useRef<any>(null);
   const markerRef = useRef<any>(null);
   const tileLayerRef = useRef<any>(null);
+  const geocoderRef = useRef<any>(null);
+  const autocompleteRef = useRef<any>(null);
 
+  const [engine, setEngine] = useState<'google' | 'osm' | null>(null);
   const [mapLoading, setMapLoading] = useState(true);
   const [mapError, setMapError] = useState<string | null>(null);
   const [satellite, setSatellite] = useState(false);
@@ -121,57 +174,87 @@ export function MapLocationPickerModal({
   const [neighborhood, setNeighborhood] = useState('');
   const [city, setCity] = useState('');
 
-  const reverseGeocode = useCallback(async (nextLat: number, nextLng: number) => {
-    setReversing(true);
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${nextLat}&lon=${nextLng}&accept-language=es`,
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      const addr = data?.address || {};
-      const roadLine = [addr.road, addr.house_number].filter(Boolean).join(' ').trim();
-      const fallbackDisplay = String(data?.display_name || '')
-        .split(',')
-        .slice(0, 2)
-        .join(', ')
-        .trim();
-      const nextAddr = roadLine || fallbackDisplay;
-      const nextNeighborhood =
-        addr.suburb || addr.neighbourhood || addr.city_district || addr.quarter || '';
-      const nextCity =
-        addr.city || addr.town || addr.village || addr.county || addr.state || '';
+  const reverseGeocode = useCallback(
+    async (nextLat: number, nextLng: number, activeEngine: 'google' | 'osm') => {
+      setReversing(true);
+      try {
+        if (activeEngine === 'google' && geocoderRef.current) {
+          geocoderRef.current.geocode(
+            { location: { lat: nextLat, lng: nextLng } },
+            (results: any[], status: string) => {
+              if (status === 'OK' && results?.[0]) {
+                const parts = extractGoogleAddressParts(
+                  results[0].address_components || [],
+                  results[0].formatted_address,
+                );
+                if (parts.address) setAddress(parts.address);
+                if (parts.neighborhood) setNeighborhood(parts.neighborhood);
+                if (parts.city) setCity(parts.city);
+              }
+              setReversing(false);
+            },
+          );
+          return;
+        }
 
-      if (nextAddr) setAddress(nextAddr);
-      if (nextNeighborhood) setNeighborhood(nextNeighborhood);
-      if (nextCity) setCity(nextCity);
-    } catch {
-      // silent fallback
-    } finally {
-      setReversing(false);
-    }
-  }, []);
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${nextLat}&lon=${nextLng}&accept-language=es`,
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const addr = data?.address || {};
+        const roadLine = [addr.road, addr.house_number].filter(Boolean).join(' ').trim();
+        const fallbackDisplay = String(data?.display_name || '')
+          .split(',')
+          .slice(0, 2)
+          .join(', ')
+          .trim();
+        const nextAddr = roadLine || fallbackDisplay;
+        const nextNeighborhood =
+          addr.suburb || addr.neighbourhood || addr.city_district || addr.quarter || '';
+        const nextCity =
+          addr.city || addr.town || addr.village || addr.county || addr.state || '';
+
+        if (nextAddr) setAddress(nextAddr);
+        if (nextNeighborhood) setNeighborhood(nextNeighborhood);
+        if (nextCity) setCity(nextCity);
+      } catch {
+        // silent fallback
+      } finally {
+        if (activeEngine !== 'google') setReversing(false);
+      }
+    },
+    [],
+  );
 
   const updatePin = useCallback(
-    (nextLat: number, nextLng: number, pan = true, doReverse = true) => {
+    (nextLat: number, nextLng: number, activeEngine: 'google' | 'osm', pan = true, doReverse = true) => {
       setLat(nextLat);
       setLng(nextLng);
-      if (markerRef.current) {
-        markerRef.current.setLatLng([nextLat, nextLng]);
+
+      if (activeEngine === 'google') {
+        markerRef.current?.setPosition({ lat: nextLat, lng: nextLng });
+        if (pan && mapRef.current) {
+          mapRef.current.panTo({ lat: nextLat, lng: nextLng });
+          if ((mapRef.current.getZoom() || 0) < 17) mapRef.current.setZoom(17);
+        }
+      } else {
+        markerRef.current?.setLatLng([nextLat, nextLng]);
+        if (pan && mapRef.current) {
+          mapRef.current.setView([nextLat, nextLng], Math.max(mapRef.current.getZoom() || 16, 16), {
+            animate: true,
+          });
+        }
       }
-      if (pan && mapRef.current) {
-        mapRef.current.setView([nextLat, nextLng], Math.max(mapRef.current.getZoom() || 16, 16), {
-          animate: true,
-        });
-      }
+
       if (doReverse) {
-        reverseGeocode(nextLat, nextLng);
+        reverseGeocode(nextLat, nextLng, activeEngine);
       }
     },
     [reverseGeocode],
   );
 
-  // Inicializar valores cuando abre el modal
+  // Reset initial state on open
   useEffect(() => {
     if (!open) return;
     const parsed = parseCoords(initialCoords);
@@ -182,120 +265,245 @@ export function MapLocationPickerModal({
     setCity(initialCity || '');
     setSearchQuery([initialAddress, initialNeighborhood, initialCity].filter(Boolean).join(', '));
     setMapError(null);
+    setEngine(null);
   }, [open, initialCoords, initialAddress, initialCity, initialNeighborhood]);
 
-  // Montar mapa Leaflet
+  // Mount Google Maps (if API key configured) or Leaflet fallback
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setMapLoading(true);
 
-    loadLeaflet()
-      .then((L) => {
-        if (cancelled || !mapContainerRef.current) return;
+    const parsed = parseCoords(initialCoords);
+    const startLat = parsed?.lat ?? DEFAULT_LAT;
+    const startLng = parsed?.lng ?? DEFAULT_LNG;
 
-        if (mapRef.current) {
-          mapRef.current.remove();
-          mapRef.current = null;
+    const mountOsm = async () => {
+      const L = await loadLeaflet();
+      if (cancelled || !mapContainerRef.current) return;
+
+      if (mapRef.current?.remove) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+
+      const map = L.map(mapContainerRef.current, {
+        center: [startLat, startLng],
+        zoom: parsed ? 17 : 13,
+        zoomControl: true,
+      });
+
+      const tileUrl = satellite
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+      tileLayerRef.current = L.tileLayer(tileUrl, {
+        maxZoom: 19,
+        attribution: satellite ? 'Tiles © Esri' : '© OpenStreetMap',
+      }).addTo(map);
+
+      const pinIcon = L.divIcon({
+        className: 'loa-map-pin-icon',
+        html: `<div style="width:34px;height:34px;border-radius:9999px;background:#F08106;border:3px solid #fff;box-shadow:0 4px 14px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:16px;">●</div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+      });
+
+      const marker = L.marker([startLat, startLng], { draggable: true, icon: pinIcon }).addTo(map);
+      marker.on('dragend', () => {
+        const pos = marker.getLatLng();
+        setLat(pos.lat);
+        setLng(pos.lng);
+        reverseGeocode(pos.lat, pos.lng, 'osm');
+      });
+      map.on('click', (e: any) => {
+        const { lat: cLat, lng: cLng } = e.latlng;
+        marker.setLatLng([cLat, cLng]);
+        setLat(cLat);
+        setLng(cLng);
+        reverseGeocode(cLat, cLng, 'osm');
+      });
+
+      mapRef.current = map;
+      markerRef.current = marker;
+      setEngine('osm');
+      setTimeout(() => map.invalidateSize(), 120);
+      setMapLoading(false);
+    };
+
+    const init = async () => {
+      try {
+        const keyRes = await apiRequest<{ apiKey: string }>('/connections/google-maps-key').catch(
+          () => ({ apiKey: '' }),
+        );
+        const apiKey = keyRes.apiKey?.trim() || '';
+
+        if (apiKey) {
+          try {
+            const gmaps = await loadGoogleMaps(apiKey);
+            if (cancelled || !mapContainerRef.current) return;
+
+            const map = new gmaps.Map(mapContainerRef.current, {
+              center: { lat: startLat, lng: startLng },
+              zoom: parsed ? 17 : 13,
+              mapTypeId: satellite ? 'hybrid' : 'roadmap',
+              streetViewControl: false,
+              mapTypeControl: false,
+              fullscreenControl: false,
+            });
+
+            const marker = new gmaps.Marker({
+              position: { lat: startLat, lng: startLng },
+              map,
+              draggable: true,
+              animation: gmaps.Animation.DROP,
+            });
+
+            const geocoder = new gmaps.Geocoder();
+            geocoderRef.current = geocoder;
+
+            marker.addListener('dragend', () => {
+              const pos = marker.getPosition();
+              if (!pos) return;
+              const nLat = pos.lat();
+              const nLng = pos.lng();
+              setLat(nLat);
+              setLng(nLng);
+              reverseGeocode(nLat, nLng, 'google');
+            });
+
+            map.addListener('click', (e: any) => {
+              if (!e.latLng) return;
+              const nLat = e.latLng.lat();
+              const nLng = e.latLng.lng();
+              marker.setPosition({ lat: nLat, lng: nLng });
+              setLat(nLat);
+              setLng(nLng);
+              reverseGeocode(nLat, nLng, 'google');
+            });
+
+            if (searchInputRef.current && gmaps.places?.Autocomplete) {
+              const ac = new gmaps.places.Autocomplete(searchInputRef.current, {
+                componentRestrictions: { country: 'pe' },
+                fields: ['geometry', 'address_components', 'formatted_address', 'name'],
+              });
+              ac.addListener('place_changed', () => {
+                const place = ac.getPlace();
+                const loc = place?.geometry?.location;
+                if (!loc) return;
+                const nLat = loc.lat();
+                const nLng = loc.lng();
+                marker.setPosition({ lat: nLat, lng: nLng });
+                map.panTo({ lat: nLat, lng: nLng });
+                map.setZoom(18);
+                setLat(nLat);
+                setLng(nLng);
+                const parts = extractGoogleAddressParts(
+                  place.address_components || [],
+                  place.formatted_address || place.name,
+                );
+                if (parts.address) setAddress(parts.address);
+                if (parts.neighborhood) setNeighborhood(parts.neighborhood);
+                if (parts.city) setCity(parts.city);
+                setSearchQuery(place.formatted_address || place.name || '');
+              });
+              autocompleteRef.current = ac;
+            }
+
+            mapRef.current = map;
+            markerRef.current = marker;
+            setEngine('google');
+            setMapLoading(false);
+            return;
+          } catch {
+            // Fallback to OSM if Google Maps JS fails to load
+          }
         }
 
-        const parsed = parseCoords(initialCoords);
-        const startLat = parsed?.lat ?? DEFAULT_LAT;
-        const startLng = parsed?.lng ?? DEFAULT_LNG;
-
-        const map = L.map(mapContainerRef.current, {
-          center: [startLat, startLng],
-          zoom: parsed ? 17 : 13,
-          zoomControl: true,
-        });
-
-        const tileUrl = satellite
-          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-          : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-        tileLayerRef.current = L.tileLayer(tileUrl, {
-          maxZoom: 19,
-          attribution: satellite ? 'Tiles © Esri' : '© OpenStreetMap',
-        }).addTo(map);
-
-        const pinIcon = L.divIcon({
-          className: 'loa-map-pin-icon',
-          html: `<div style="width:34px;height:34px;border-radius:9999px;background:#F08106;border:3px solid #fff;box-shadow:0 4px 14px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:16px;">●</div>`,
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
-        });
-
-        const marker = L.marker([startLat, startLng], { draggable: true, icon: pinIcon }).addTo(map);
-
-        marker.on('dragend', () => {
-          const pos = marker.getLatLng();
-          setLat(pos.lat);
-          setLng(pos.lng);
-          reverseGeocode(pos.lat, pos.lng);
-        });
-
-        map.on('click', (e: any) => {
-          const { lat: cLat, lng: cLng } = e.latlng;
-          marker.setLatLng([cLat, cLng]);
-          setLat(cLat);
-          setLng(cLng);
-          reverseGeocode(cLat, cLng);
-        });
-
-        mapRef.current = map;
-        markerRef.current = marker;
-
-        setTimeout(() => {
-          map.invalidateSize();
-        }, 120);
-        setMapLoading(false);
-      })
-      .catch((err) => {
+        await mountOsm();
+      } catch (err) {
         if (!cancelled) {
           setMapError(err instanceof Error ? err.message : 'No se pudo inicializar el mapa.');
           setMapLoading(false);
         }
-      });
+      }
+    };
+
+    init();
 
     return () => {
       cancelled = true;
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-        markerRef.current = null;
-        tileLayerRef.current = null;
+      if (autocompleteRef.current && window.google?.maps?.event) {
+        window.google.maps.event.clearInstanceListeners(autocompleteRef.current);
+        autocompleteRef.current = null;
       }
+      if (engine === 'osm' && mapRef.current?.remove) {
+        mapRef.current.remove();
+      }
+      mapRef.current = null;
+      markerRef.current = null;
+      tileLayerRef.current = null;
+      geocoderRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Cambiar entre capa Mapa y Satélite
+  // Switch Roadmap / Satellite
   useEffect(() => {
-    if (!mapRef.current || !window.L) return;
-    if (tileLayerRef.current) {
-      mapRef.current.removeLayer(tileLayerRef.current);
+    if (!mapRef.current) return;
+    if (engine === 'google') {
+      mapRef.current.setMapTypeId(satellite ? 'hybrid' : 'roadmap');
+      return;
     }
-    const tileUrl = satellite
-      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-      : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-    tileLayerRef.current = window.L.tileLayer(tileUrl, {
-      maxZoom: 19,
-      attribution: satellite ? 'Tiles © Esri' : '© OpenStreetMap',
-    }).addTo(mapRef.current);
-  }, [satellite]);
+    if (engine === 'osm' && window.L) {
+      if (tileLayerRef.current) {
+        mapRef.current.removeLayer(tileLayerRef.current);
+      }
+      const tileUrl = satellite
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+      tileLayerRef.current = window.L.tileLayer(tileUrl, {
+        maxZoom: 19,
+        attribution: satellite ? 'Tiles © Esri' : '© OpenStreetMap',
+      }).addTo(mapRef.current);
+    }
+  }, [satellite, engine]);
 
   const handleSearch = async (e?: FormEvent) => {
     if (e) e.preventDefault();
     const q = searchQuery.trim();
-    if (!q) return;
+    if (!q || !engine) return;
 
     const directCoords = parseCoords(q);
     if (directCoords) {
-      updatePin(directCoords.lat, directCoords.lng, true, true);
+      updatePin(directCoords.lat, directCoords.lng, engine, true, true);
       return;
     }
 
     setSearching(true);
     try {
+      if (engine === 'google' && geocoderRef.current) {
+        geocoderRef.current.geocode(
+          { address: q, componentRestrictions: { country: 'PE' } },
+          (results: any[], status: string) => {
+            setSearching(false);
+            if (status === 'OK' && results?.[0]?.geometry?.location) {
+              const loc = results[0].geometry.location;
+              updatePin(loc.lat(), loc.lng(), 'google', true, false);
+              const parts = extractGoogleAddressParts(
+                results[0].address_components || [],
+                results[0].formatted_address,
+              );
+              if (parts.address) setAddress(parts.address);
+              if (parts.neighborhood) setNeighborhood(parts.neighborhood);
+              if (parts.city) setCity(parts.city);
+            } else {
+              showToast('No se encontró esa dirección. Prueba moviendo el pin en el mapa.', 'warning');
+            }
+          },
+        );
+        return;
+      }
+
       const res = await fetch(
         `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=pe&accept-language=es&q=${encodeURIComponent(q)}`,
       );
@@ -310,24 +518,23 @@ export function MapLocationPickerModal({
         showToast('No se encontró esa dirección. Prueba moviendo el pin en el mapa.', 'warning');
         return;
       }
-      const hit = list[0];
-      updatePin(Number(hit.lat), Number(hit.lon), true, true);
+      updatePin(Number(list[0].lat), Number(list[0].lon), 'osm', true, true);
     } catch {
       showToast('No se pudo buscar la dirección en este momento.', 'error');
     } finally {
-      setSearching(false);
+      if (engine !== 'google') setSearching(false);
     }
   };
 
   const handleUseGps = () => {
-    if (!navigator.geolocation) {
+    if (!navigator.geolocation || !engine) {
       showToast('Tu navegador no soporta geolocalización.', 'warning');
       return;
     }
     setGeolocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        updatePin(pos.coords.latitude, pos.coords.longitude, true, true);
+        updatePin(pos.coords.latitude, pos.coords.longitude, engine, true, true);
         setGeolocating(false);
       },
       () => {
@@ -339,7 +546,6 @@ export function MapLocationPickerModal({
   };
 
   const coordsText = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-  const gmapsUrl = `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
 
   const handleConfirm = () => {
     onConfirm({
@@ -378,9 +584,22 @@ export function MapLocationPickerModal({
                   <MapPin size={18} />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-[15px] font-semibold text-[var(--loa-text)] truncate">
-                    Seleccionar ubicación en mapa
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-[15px] font-semibold text-[var(--loa-text)] truncate">
+                      Seleccionar ubicación en mapa
+                    </h3>
+                    {engine && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                          engine === 'google'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-[var(--loa-surface-muted)] text-[var(--loa-text-muted)]'
+                        }`}
+                      >
+                        {engine === 'google' ? 'Google Maps' : 'Mapa estándar'}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11.5px] text-[var(--loa-text-muted)] truncate">
                     Busca la dirección o haz clic / arrastra el pin para fijar el punto exacto
                   </p>
@@ -407,6 +626,7 @@ export function MapLocationPickerModal({
                   className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)] pointer-events-none"
                 />
                 <input
+                  ref={searchInputRef}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Escribe dirección o coordenadas (ej: Av. Larco 123, Miraflores)"
@@ -512,17 +732,13 @@ export function MapLocationPickerModal({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--loa-border)]">
-                <a
-                  href={gmapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--loa-accent)] hover:underline"
-                >
-                  <ExternalLink size={13} />
-                  Abrir en Google Maps
-                </a>
+                <span className="text-[11px] text-[var(--loa-text-muted)]">
+                  {engine === 'google'
+                    ? 'Autocompletado y geocodificación con Google Maps API'
+                    : 'Configura Google Maps en Configuración → Conexiones API para autocompletado exacto.'}
+                </span>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 ml-auto">
                   <button
                     type="button"
                     onClick={onClose}

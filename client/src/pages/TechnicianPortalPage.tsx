@@ -18,10 +18,17 @@ import {
   Building2,
   Mail,
   Wrench,
+  Backpack,
+  Box,
+  Scale,
+  ShieldCheck,
+  AlertTriangle,
+  Package,
+  RefreshCw,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { apiRequest, getInitials } from '../lib/api';
-import type { InstallationActItem, ServiceItem, User } from '../types';
+import type { BackpackUserSummary, InstallationActItem, ServiceItem, User } from '../types';
 import { CustomSelect } from '../components/CustomSelect';
 import { MobileCollapsibleCard } from '../components/MobileCollapsibleCard';
 import {
@@ -33,11 +40,12 @@ import { InAppDocumentViewer } from '../components/InAppDocumentViewer';
 
 const STATUS_STEPS = ['Pendiente', 'En Proceso', 'Completada'] as const;
 
-type TechTab = 'home' | 'acts' | 'messages' | 'settings';
+type TechTab = 'home' | 'acts' | 'backpack' | 'messages' | 'settings';
 
 const NAV_ITEMS = [
   { key: 'home', label: 'Inicio', icon: Home },
   { key: 'acts', label: 'Actas', icon: FileCheck2 },
+  { key: 'backpack', label: 'Mochila', icon: Backpack },
   { key: 'messages', label: 'Mensajes', icon: MessageSquare },
   { key: 'settings', label: 'Ajustes', icon: Settings },
 ] as const;
@@ -107,6 +115,33 @@ export function TechnicianPortalPage({
   const [viewingAct, setViewingAct] = useState<InstallationActItem | null>(null);
   const [form, setForm] = useState<Omit<InstallationActItem, 'id'>>(createEmptyInstallationAct());
   const [saving, setSaving] = useState(false);
+
+  // Mochila personal del técnico
+  const [myBackpack, setMyBackpack] = useState<BackpackUserSummary | null>(null);
+  const [backpackLoading, setBackpackLoading] = useState(false);
+
+  const loadMyBackpack = useCallback(async (silent = false) => {
+    if (!silent) setBackpackLoading(true);
+    try {
+      const res = await apiRequest<{ backpack: BackpackUserSummary | null }>('/inventory/my-backpack');
+      setMyBackpack(res.backpack || null);
+    } catch {
+      setMyBackpack(null);
+    } finally {
+      if (!silent) setBackpackLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMyBackpack(false);
+    const es = new EventSource('/api/inventory/backpack/stream', { withCredentials: true });
+    const onUpdated = () => loadMyBackpack(true);
+    es.addEventListener('backpack-updated', onUpdated);
+    return () => {
+      es.removeEventListener('backpack-updated', onUpdated);
+      es.close();
+    };
+  }, [loadMyBackpack]);
 
   const loadServices = useCallback(async () => {
     try {
@@ -527,6 +562,98 @@ export function TechnicianPortalPage({
                   </div>
                 ))}
               </div>
+            )}
+          </div>
+        ) : tab === 'backpack' ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12.5px] text-[var(--loa-text-muted)]">
+                <span>
+                  {myBackpack
+                    ? `${myBackpack.totalItems} producto(s) · S/ ${myBackpack.totalValue.toFixed(2)} en custodia`
+                    : 'Sin productos asignados'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadMyBackpack(false)}
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium cursor-pointer"
+              >
+                <RefreshCw size={13} className={backpackLoading ? 'animate-spin' : ''} />
+                Actualizar
+              </button>
+            </div>
+
+            {backpackLoading && !myBackpack ? (
+              <div className="loa-card py-16 flex items-center justify-center">
+                <Loader2 size={22} className="animate-spin text-[var(--loa-text-muted)]" />
+              </div>
+            ) : !myBackpack || myBackpack.items.length === 0 ? (
+              <div className="loa-card py-14 px-5 text-center flex flex-col items-center gap-2">
+                <Package size={26} className="text-[var(--loa-text-muted)]" />
+                <p className="text-[14px] font-semibold">Tu mochila está vacía</p>
+                <p className="text-[12.5px] text-[var(--loa-text-muted)]">
+                  Cuando almacén te asigne equipos, materiales o EPP aparecerán aquí.
+                </p>
+              </div>
+            ) : (
+              (['SIMPLE', 'BULK', 'EPP'] as const).map((typeKey) => {
+                const list = myBackpack.items.filter((i) => i.productType === typeKey);
+                if (list.length === 0) return null;
+                const meta =
+                  typeKey === 'SIMPLE'
+                    ? { label: 'Simple', icon: Box, cls: 'bg-blue-500/12 text-blue-600 dark:text-blue-400' }
+                    : typeKey === 'BULK'
+                    ? { label: 'A Granel', icon: Scale, cls: 'bg-violet-500/12 text-violet-600 dark:text-violet-400' }
+                    : { label: 'EPP / Seg.', icon: ShieldCheck, cls: 'bg-amber-500/12 text-amber-600 dark:text-amber-400' };
+                const Icon = meta.icon;
+                return (
+                  <div key={typeKey} className="loa-card overflow-hidden">
+                    <div className="px-4 py-3 border-b border-[var(--loa-border)] flex items-center gap-2.5 bg-[var(--loa-surface-muted)]/30">
+                      <span className={`w-7 h-7 rounded-lg flex items-center justify-center ${meta.cls}`}>
+                        <Icon size={15} />
+                      </span>
+                      <h3 className="text-[13.5px] font-semibold">
+                        {meta.label} ({list.length})
+                      </h3>
+                    </div>
+                    <div className="divide-y divide-[var(--loa-border)]">
+                      {list.map((item) => (
+                        <div key={item.key} className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold truncate">{item.name}</p>
+                            <p className="text-[11px] font-mono text-[var(--loa-text-muted)] truncate">
+                              {item.code}
+                              {item.variantName ? ` · ${item.variantName}` : ''}
+                              {item.serialMac ? ` · SN: ${item.serialMac}` : ''}
+                            </p>
+                            {item.alerts.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {item.alerts.map((a, idx) => (
+                                  <span
+                                    key={idx}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                      a.severity === 'danger'
+                                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                                    }`}
+                                  >
+                                    <AlertTriangle size={10} />
+                                    {a.label}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <span className="text-[13px] font-bold tabular-nums shrink-0">
+                            {item.quantity} {item.unit}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         ) : tab === 'messages' ? (

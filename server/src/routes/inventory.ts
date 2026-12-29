@@ -745,9 +745,21 @@ router.post(
 router.get(
   '/backpack/stream',
   requireAuth,
-  requirePermission('mochila.ver', 'mochila.ver_todos', 'inventario.ver', 'inventario.asignar'),
   (req: AuthRequest, res) => {
     subscribeBackpackStream(req.user!.tenantId, req, res);
+  },
+);
+
+router.get(
+  '/my-backpack',
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    const authUser = req.user!;
+    const backpacks = await computeBackpacks(authUser.tenantId, authUser.userId);
+    res.json({
+      backpack: backpacks[0] || null,
+      backpacks,
+    });
   },
 );
 

@@ -2351,6 +2351,20 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                   type="button"
                   onClick={() =>
                     openCreateApi({
+                      name: 'Google Maps (Mapas y Places)',
+                      provider: 'Google Maps',
+                      baseUrl: 'https://maps.googleapis.com',
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plug size={14} className="text-emerald-500" />
+                  Google Maps
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCreateApi({
                       name: 'Facturalo.pe (DNI / RUC)',
                       provider: 'Facturalo.pe',
                       baseUrl: 'https://api.facturalo.pe/api/v3',
@@ -2816,15 +2830,18 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                   value={cProvider}
                   onChange={(val) => {
                     setCProvider(val);
-                    if (val === 'Octuvia' && (!cUrl || cUrl.includes('facturalo.pe'))) {
+                    if (val === 'Octuvia' && (!cUrl || cUrl.includes('facturalo.pe') || cUrl.includes('googleapis.com'))) {
                       setCUrl('https://api.octuvia.com/v1');
-                    } else if (val === 'Facturalo.pe' && (!cUrl || cUrl.includes('octuvia.com'))) {
+                    } else if (val === 'Facturalo.pe' && (!cUrl || cUrl.includes('octuvia.com') || cUrl.includes('googleapis.com'))) {
                       setCUrl('https://api.facturalo.pe/api/v3');
+                    } else if (val === 'Google Maps') {
+                      setCUrl('https://maps.googleapis.com');
                     }
                   }}
                   options={[
                     { value: 'Octuvia', label: 'Octuvia (WhatsApp / IG / Messenger / TikTok)' },
                     { value: 'Facturalo.pe', label: 'Facturalo.pe (RENIEC / SUNAT)' },
+                    { value: 'Google Maps', label: 'Google Maps (Mapas, Places y Geocoding)' },
                     { value: 'WhatsApp API', label: 'WhatsApp API' },
                     { value: 'Stripe', label: 'Stripe' },
                     { value: 'SMTP', label: 'SMTP / Correo' },
