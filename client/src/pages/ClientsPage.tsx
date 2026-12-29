@@ -334,14 +334,30 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
       contractStyle: (c.contractStyle || contractCfg.style) as ContractStyleId,
       receiptStyle: (c.receiptStyle || receiptCfg.style) as ReceiptStyleId,
     };
+    const existingContractData =
+      c.contractData && typeof c.contractData === 'object' ? (c.contractData as Record<string, any>) : {};
+    const savedGpsCoords = typeof existingContractData.gpsCoords === 'string' ? existingContractData.gpsCoords : '';
     setForm(nextForm);
     setActForm({
       ...createEmptyInstallationAct(),
       clientId: c.id,
+      gpsCoords: savedGpsCoords,
     });
     syncActWithClient(nextForm);
     setModalColTab('client');
     setModalOpen(true);
+
+    // Si el cliente aún no tiene gpsCoords en contractData, intentar cargarlo de su última acta
+    if (!savedGpsCoords) {
+      apiRequest<{ client?: { installationActs?: { gpsCoords?: string }[] } }>(`/clients/${c.id}`)
+        .then((res) => {
+          const latestGps = res.client?.installationActs?.[0]?.gpsCoords || '';
+          if (latestGps) {
+            setActForm((prev) => (prev.clientId === c.id && !prev.gpsCoords ? { ...prev, gpsCoords: latestGps } : prev));
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleFacturaloLookup = async () => {
@@ -382,10 +398,19 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
     }
     setSavingClient(true);
     try {
+      const currentClient = editingClientId ? clients.find((c) => c.id === editingClientId) : null;
+      const existingContractData =
+        currentClient?.contractData && typeof currentClient.contractData === 'object'
+          ? (currentClient.contractData as Record<string, any>)
+          : {};
       const payload = {
         ...form,
         serviceId: form.serviceId || null,
         autoReceiptDueDays: Number(form.autoReceiptDueDays) || 10,
+        contractData: {
+          ...existingContractData,
+          gpsCoords: actForm.gpsCoords || '',
+        },
       };
       let savedClient: ClientItem;
       if (editingClientId) {
@@ -405,6 +430,7 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
       // Si es nuevo cliente o el usuario llenó datos relevantes en el Acta de Instalación, la guardamos también
       const hasActData =
         !editingClientId ||
+        actForm.gpsCoords ||
         actForm.napBox ||
         actForm.nodeCluster ||
         actForm.wifiSsid ||
