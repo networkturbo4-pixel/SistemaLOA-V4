@@ -1,8 +1,9 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Calendar, Save } from 'lucide-react';
+import { X, Calendar, Save, Plus, Building2 } from 'lucide-react';
 import type { RoleDefinition, TenantInfo, User } from '../types';
 import { useDesign } from '../context/DesignContext';
+import { apiRequest } from '../lib/api';
 import { DatePicker } from './DatePicker';
 import { CustomSelect } from './CustomSelect';
 import { TimePicker } from './TimePicker';
@@ -64,6 +65,9 @@ export function UserFormModal({
   const [name, setName] = useState('');
   const [documentId, setDocumentId] = useState('');
   const [branch, setBranch] = useState('');
+  const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
+  const [branchInput, setBranchInput] = useState('');
+  const [availableTenants, setAvailableTenants] = useState<TenantInfo[]>([]);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
@@ -95,10 +99,21 @@ export function UserFormModal({
 
   useEffect(() => {
     if (!open) return;
+    apiRequest<{ tenants: TenantInfo[] }>('/tenants')
+      .then((res) => setAvailableTenants(Array.isArray(res.tenants) ? res.tenants : []))
+      .catch(() => setAvailableTenants(tenant ? [tenant] : []));
+    const parseBranches = (raw?: string | null): string[] =>
+      String(raw || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
     if (editingUser) {
       setName(editingUser.name || '');
       setDocumentId(editingUser.documentId || '');
-      setBranch(editingUser.branch || tenant?.name || '');
+      const initialBranches = parseBranches(editingUser.branch || tenant?.name || '');
+      setSelectedBranches(initialBranches);
+      setBranch(initialBranches.join(', '));
+      setBranchInput('');
       setPhone(editingUser.phone || '');
       setEmail(editingUser.email || '');
       setEmergencyContact(editingUser.emergencyContact || '');
@@ -131,7 +146,10 @@ export function UserFormModal({
     } else {
       setName('');
       setDocumentId('');
-      setBranch(tenant?.name || '');
+      const initialBranches = tenant?.name ? [tenant.name] : [];
+      setSelectedBranches(initialBranches);
+      setBranch(initialBranches.join(', '));
+      setBranchInput('');
       setPhone('');
       setEmail('');
       setEmergencyContact('');
@@ -165,14 +183,46 @@ export function UserFormModal({
 
   const restDays = DAYS.filter((d) => !workDays.includes(d.code)).map((d) => d.full);
 
+  const toggleBranch = (label: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    setSelectedBranches((prev) => {
+      const exists = prev.some((b) => b.toLowerCase() === clean.toLowerCase());
+      const next = exists
+        ? prev.filter((b) => b.toLowerCase() !== clean.toLowerCase())
+        : [...prev, clean];
+      setBranch(next.join(', '));
+      return next;
+    });
+  };
+
+  const addCustomBranch = () => {
+    const clean = branchInput.trim();
+    if (!clean) return;
+    setSelectedBranches((prev) => {
+      if (prev.some((b) => b.toLowerCase() === clean.toLowerCase())) return prev;
+      const next = [...prev, clean];
+      setBranch(next.join(', '));
+      return next;
+    });
+    setBranchInput('');
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const finalBranches = selectedBranches.length > 0
+      ? selectedBranches
+      : branchInput.trim()
+      ? [branchInput.trim()]
+      : tenant?.name
+      ? [tenant.name]
+      : [];
     setSubmitting(true);
     try {
       const payload: Record<string, unknown> = {
         name: name.trim(),
         documentId: documentId.trim(),
-        branch: branch.trim(),
+        branch: finalBranches.join(', '),
         phone: phone.trim(),
         email: email.trim(),
         emergencyContact: emergencyContact.trim(),
@@ -287,15 +337,82 @@ export function UserFormModal({
                       className={inputCls}
                     />
                   </div>
-                  <div>
-                    <label className={labelCls}>Empresa / Sede Asignada *</label>
-                    <input
-                      required
-                      value={branch}
-                      onChange={(e) => setBranch(e.target.value)}
-                      placeholder={tenant?.name || 'Sede Principal'}
-                      className={inputCls}
-                    />
+                  <div className="md:col-span-3">
+                    <label className={labelCls}>Empresas / Sedes Asignadas * (puedes elegir varias)</label>
+                    <div className="p-3 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] space-y-2.5">
+                      {/* Chips seleccionadas */}
+                      {selectedBranches.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {selectedBranches.map((b) => (
+                            <span
+                              key={b}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] text-[12px] font-medium"
+                            >
+                              <Building2 size={12} />
+                              {b}
+                              <button
+                                type="button"
+                                onClick={() => toggleBranch(b)}
+                                className="hover:text-rose-500 cursor-pointer"
+                                aria-label={`Quitar ${b}`}
+                              >
+                                <X size={12} />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Selector rápido de empresas/tenants disponibles */}
+                      {availableTenants.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {availableTenants.map((t) => {
+                            const active = selectedBranches.some(
+                              (b) => b.toLowerCase() === t.name.toLowerCase(),
+                            );
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => toggleBranch(t.name)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium cursor-pointer transition-colors ${
+                                  active
+                                    ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)]/60 text-[var(--loa-accent-text)]'
+                                    : 'border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/50 text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'
+                                }`}
+                              >
+                                <Plus size={11} className={active ? 'rotate-45 transition-transform' : ''} />
+                                {t.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Agregar sede personalizada */}
+                      <div className="flex gap-2">
+                        <input
+                          value={branchInput}
+                          onChange={(e) => setBranchInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              addCustomBranch();
+                            }
+                          }}
+                          placeholder="Agregar otra sede o sucursal (Enter)..."
+                          className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--loa-surface-muted)]/45 border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none text-[12.5px] text-[var(--loa-text)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={addCustomBranch}
+                          disabled={!branchInput.trim()}
+                          className="shrink-0 h-9 px-3 rounded-lg border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-semibold text-[var(--loa-text)] cursor-pointer disabled:opacity-40"
+                        >
+                          + Agregar
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   <div>
