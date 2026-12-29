@@ -25,10 +25,14 @@ import {
   AlertTriangle,
   Package,
   RefreshCw,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Camera,
+  X,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { apiRequest, getInitials } from '../lib/api';
-import type { BackpackUserSummary, InstallationActItem, ServiceItem, User } from '../types';
+import type { BackpackEntry, BackpackUserSummary, InstallationActItem, ServiceItem, User } from '../types';
 import { CustomSelect } from '../components/CustomSelect';
 import { MobileCollapsibleCard } from '../components/MobileCollapsibleCard';
 import {
@@ -119,6 +123,82 @@ export function TechnicianPortalPage({
   // Mochila personal del técnico
   const [myBackpack, setMyBackpack] = useState<BackpackUserSummary | null>(null);
   const [backpackLoading, setBackpackLoading] = useState(false);
+
+  // Modal Solicitar más / Devolver con evidencia foto/video
+  const [reqModal, setReqModal] = useState<{ kind: 'REQUEST_MORE' | 'RETURN_REQUEST'; item: BackpackEntry } | null>(null);
+  const [reqQty, setReqQty] = useState('1');
+  const [reqCondition, setReqCondition] = useState<'BUENO' | 'DANADO' | 'EXTRAVIADO'>('BUENO');
+  const [reqNotes, setReqNotes] = useState('');
+  const [reqEvidences, setReqEvidences] = useState<{ type: 'image' | 'video'; dataUrl: string; name?: string }[]>([]);
+  const [reqSubmitting, setReqSubmitting] = useState(false);
+
+  const openBackpackRequest = (kind: 'REQUEST_MORE' | 'RETURN_REQUEST', item: BackpackEntry) => {
+    setReqModal({ kind, item });
+    setReqQty('1');
+    setReqCondition('BUENO');
+    setReqNotes('');
+    setReqEvidences([]);
+  };
+
+  const handleEvidencePick = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    Array.from(files).slice(0, 5 - reqEvidences.length).forEach((file) => {
+      const isVideo = file.type.startsWith('video/');
+      const isImage = file.type.startsWith('image/');
+      if (!isVideo && !isImage) {
+        showToast('Solo se permiten fotos o videos.', 'warning');
+        return;
+      }
+      if (file.size > 4 * 1024 * 1024) {
+        showToast(`"${file.name}" supera el límite de 4 MB.`, 'warning');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        setReqEvidences((prev) => [
+          ...prev,
+          { type: isVideo ? 'video' : 'image', dataUrl: String(reader.result || ''), name: file.name },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleSubmitBackpackRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reqModal) return;
+    if (reqModal.kind === 'RETURN_REQUEST' && reqEvidences.length === 0) {
+      showToast('Adjunta al menos una foto o video de evidencia para devolver.', 'warning');
+      return;
+    }
+    setReqSubmitting(true);
+    try {
+      await apiRequest('/inventory/requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: reqModal.kind,
+          productId: reqModal.item.productId,
+          quantity: Number(reqQty) || 1,
+          variantName: reqModal.item.variantName,
+          serialMac: reqModal.item.serialMac,
+          condition: reqModal.kind === 'RETURN_REQUEST' ? reqCondition : undefined,
+          notes: reqNotes.trim(),
+          evidences: reqEvidences,
+        }),
+      });
+      showToast(
+        reqModal.kind === 'REQUEST_MORE'
+          ? 'Solicitud enviada al administrador'
+          : 'Devolución enviada para aprobación',
+        'success',
+      );
+      setReqModal(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo enviar la solicitud', 'error');
+    } finally {
+      setReqSubmitting(false);
+    }
+  };
 
   const loadMyBackpack = useCallback(async (silent = false) => {
     if (!silent) setBackpackLoading(true);
@@ -619,35 +699,67 @@ export function TechnicianPortalPage({
                     </div>
                     <div className="divide-y divide-[var(--loa-border)]">
                       {list.map((item) => (
-                        <div key={item.key} className="px-4 py-3 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-[13px] font-semibold truncate">{item.name}</p>
-                            <p className="text-[11px] font-mono text-[var(--loa-text-muted)] truncate">
-                              {item.code}
-                              {item.variantName ? ` · ${item.variantName}` : ''}
-                              {item.serialMac ? ` · SN: ${item.serialMac}` : ''}
-                            </p>
-                            {item.alerts.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1">
-                                {item.alerts.map((a, idx) => (
-                                  <span
-                                    key={idx}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                                      a.severity === 'danger'
-                                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-                                    }`}
-                                  >
-                                    <AlertTriangle size={10} />
-                                    {a.label}
-                                  </span>
-                                ))}
+                        <div key={item.key} className="p-4 space-y-3">
+                          <div className="flex items-center gap-3">
+                            {item.photo ? (
+                              <img
+                                src={item.photo}
+                                alt={item.name}
+                                className="w-12 h-12 rounded-xl object-cover border border-[var(--loa-border)] shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-[var(--loa-surface-muted)] border border-[var(--loa-border)] flex items-center justify-center text-[var(--loa-text-muted)] shrink-0">
+                                <Package size={18} />
                               </div>
                             )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[13.5px] font-semibold truncate">{item.name}</p>
+                              <p className="text-[11px] font-mono text-[var(--loa-text-muted)] truncate">
+                                {item.code}
+                                {item.variantName ? ` · ${item.variantName}` : ''}
+                                {item.serialMac ? ` · SN: ${item.serialMac}` : ''}
+                              </p>
+                              {item.alerts.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {item.alerts.map((a, idx) => (
+                                    <span
+                                      key={idx}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                        a.severity === 'danger'
+                                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                                      }`}
+                                    >
+                                      <AlertTriangle size={10} />
+                                      {a.label}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <span className="text-[13px] font-bold tabular-nums shrink-0 text-right">
+                              {item.quantity} {item.unit}
+                            </span>
                           </div>
-                          <span className="text-[13px] font-bold tabular-nums shrink-0">
-                            {item.quantity} {item.unit}
-                          </span>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openBackpackRequest('REQUEST_MORE', item)}
+                              className="h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <ArrowUpRight size={13} className="text-blue-500" />
+                              Solicitar más
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openBackpackRequest('RETURN_REQUEST', item)}
+                              className="h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <ArrowDownLeft size={13} className="text-amber-500" />
+                              Devolver
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -777,6 +889,134 @@ export function TechnicianPortalPage({
           >
             <InstallationActPreview act={viewingAct} tenant={user.tenant} />
           </InAppDocumentViewer>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Solicitar más / Devolver con evidencia foto/video */}
+      <AnimatePresence>
+        {reqModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-3 bg-black/55 backdrop-blur-xs"
+            onClick={() => setReqModal(null)}
+          >
+            <motion.form
+              onSubmit={handleSubmitBackpackRequest}
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              className="w-full max-w-md rounded-2xl bg-[var(--loa-surface)] border border-[var(--loa-border)] shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3.5 border-b border-[var(--loa-border)] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-[15px] font-semibold truncate">
+                    {reqModal.kind === 'REQUEST_MORE' ? 'Solicitar más material' : 'Devolver con evidencia'}
+                  </h3>
+                  <p className="text-[11.5px] text-[var(--loa-text-muted)] truncate">{reqModal.item.name}</p>
+                </div>
+                <button type="button" onClick={() => setReqModal(null)} className="p-1.5 rounded-lg cursor-pointer">
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3">
+                <div>
+                  <label className="block text-[12px] font-semibold mb-1">
+                    Cantidad ({reqModal.item.unit})
+                  </label>
+                  <input
+                    type="number"
+                    min={reqModal.item.productType === 'BULK' ? 0.01 : 1}
+                    max={reqModal.kind === 'RETURN_REQUEST' ? reqModal.item.quantity : undefined}
+                    step={reqModal.item.productType === 'BULK' ? '0.01' : '1'}
+                    value={reqQty}
+                    onChange={(e) => setReqQty(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-[var(--loa-bg)] border border-[var(--loa-border)] outline-none text-[13px]"
+                  />
+                </div>
+
+                {reqModal.kind === 'RETURN_REQUEST' && (
+                  <>
+                    <div>
+                      <label className="block text-[12px] font-semibold mb-1">Estado del producto</label>
+                      <CustomSelect
+                        value={reqCondition}
+                        onChange={(v) => setReqCondition(v as 'BUENO' | 'DANADO' | 'EXTRAVIADO')}
+                        options={[
+                          { value: 'BUENO', label: 'Buen estado' },
+                          { value: 'DANADO', label: 'Dañado / Defectuoso' },
+                          { value: 'EXTRAVIADO', label: 'Extraviado' },
+                        ]}
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-[12px] font-semibold">
+                        Foto o video de evidencia * ({reqEvidences.length}/5)
+                      </label>
+                      <label className="w-full h-11 rounded-xl border border-dashed border-[var(--loa-border-strong)] bg-[var(--loa-bg)] hover:bg-[var(--loa-surface-hover)] flex items-center justify-center gap-2 text-[12.5px] font-semibold cursor-pointer">
+                        <Camera size={16} className="text-[var(--loa-accent)]" />
+                        Tomar foto / grabar video
+                        <input
+                          type="file"
+                          accept="image/*,video/*"
+                          capture="environment"
+                          multiple
+                          className="hidden"
+                          onChange={(e) => handleEvidencePick(e.target.files)}
+                        />
+                      </label>
+
+                      {reqEvidences.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {reqEvidences.map((ev, idx) => (
+                            <div key={idx} className="relative w-14 h-14 rounded-lg overflow-hidden border border-[var(--loa-border)]">
+                              {ev.type === 'image' ? (
+                                <img src={ev.dataUrl} alt="" className="w-full h-full object-cover" />
+                              ) : (
+                                <video src={ev.dataUrl} className="w-full h-full object-cover" />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setReqEvidences((p) => p.filter((_, i) => i !== idx))}
+                                className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                              >
+                                <X size={11} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <label className="block text-[12px] font-semibold mb-1">Nota (opcional)</label>
+                  <textarea
+                    rows={2}
+                    value={reqNotes}
+                    onChange={(e) => setReqNotes(e.target.value)}
+                    placeholder="Motivo o detalle..."
+                    className="w-full p-2.5 rounded-xl bg-[var(--loa-bg)] border border-[var(--loa-border)] outline-none text-[13px]"
+                  />
+                </div>
+              </div>
+
+              <div className="px-4 py-3 border-t border-[var(--loa-border)] flex justify-end gap-2">
+                <button type="button" onClick={() => setReqModal(null)} className="px-4 h-9 rounded-xl border border-[var(--loa-border)] text-[12.5px] cursor-pointer">
+                  Cancelar
+                </button>
+                <button type="submit" disabled={reqSubmitting} className={primaryBtn.className} style={primaryBtn.style}>
+                  {reqSubmitting ? <Loader2 size={14} className="animate-spin" /> : null}
+                  Enviar solicitud
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>
