@@ -169,7 +169,7 @@ function loadGoogleMaps(apiKey: string): Promise<any> {
 
   const p = new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&language=es&region=PE`;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places,maps3d&v=beta&language=es&region=PE`;
     script.async = true;
     script.defer = true;
     script.onload = () => {
@@ -217,8 +217,10 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
   const primaryBtn = getButtonClasses();
 
   const mapDivRef = useRef<HTMLDivElement>(null);
+  const map3dHostRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const mapRef = useRef<any>(null);
+  const map3dRef = useRef<any>(null);
   const elevationRef = useRef<any>(null);
   const overlaysRef = useRef<any[]>([]);
   const draftOverlayRef = useRef<any>(null);
@@ -424,21 +426,113 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
     };
   }, [searchOpen, mapReady]);
 
-  // View type / 3D tilt
+  // View type / Photorealistic 3D Map (Map3DElement)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
     if (viewType === '3d') {
-      map.setMapTypeId('satellite');
-      map.setTilt(45);
-      map.setHeading(20);
-      if ((map.getZoom() || 0) < 17) map.setZoom(18);
-    } else {
+      const host = map3dHostRef.current;
+      if (!host) return;
+      let cancelled = false;
+
+      const c = map?.getCenter?.();
+      const firstNode = data?.nodes?.[0];
+      const firstClient = data?.clients?.[0];
+      const centerLat = c ? c.lat() : firstNode?.lat ?? firstClient?.lat ?? DEFAULT_CENTER.lat;
+      const centerLng = c ? c.lng() : firstNode?.lng ?? firstClient?.lng ?? DEFAULT_CENTER.lng;
+
+      (async () => {
+        try {
+          const gmaps = window.google?.maps;
+          if (!gmaps?.importLibrary) throw new Error('maps3d no disponible');
+          const lib = await gmaps.importLibrary('maps3d');
+          if (cancelled || !map3dHostRef.current) return;
+
+          map3dHostRef.current.innerHTML = '';
+          const map3d = new lib.Map3DElement({
+            center: { lat: centerLat, lng: centerLng, altitude: 250 },
+            range: 2400,
+            tilt: 67.5,
+            heading: 15,
+            mode: 'HYBRID',
+          });
+          map3d.style.width = '100%';
+          map3d.style.height = '100%';
+          map3d.style.display = 'block';
+          map3dHostRef.current.appendChild(map3d);
+          map3dRef.current = map3d;
+
+          // Agregar nodos y clientes en la vista 3D
+          if (lib.Marker3DElement) {
+            if (showNodes) {
+              for (const n of data?.nodes || []) {
+                try {
+                  const mk = new lib.Marker3DElement({
+                    position: { lat: n.lat, lng: n.lng },
+                    label: n.name,
+                    altitudeMode: 'CLAMP_TO_GROUND',
+                  });
+                  map3d.appendChild(mk);
+                } catch {
+                  // ignore individual marker errors
+                }
+              }
+            }
+            if (showClients) {
+              for (const cl of data?.clients || []) {
+                try {
+                  const mk = new lib.Marker3DElement({
+                    position: { lat: cl.lat, lng: cl.lng },
+                    label: cl.name,
+                    altitudeMode: 'CLAMP_TO_GROUND',
+                  });
+                  map3d.appendChild(mk);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+
+          // Agregar líneas de fibra en 3D
+          if (lib.Polyline3DElement && showLines) {
+            for (const l of data?.lines || []) {
+              try {
+                const pl = new lib.Polyline3DElement({
+                  strokeColor: l.color || '#F08106',
+                  strokeWidth: Math.max(3, l.width || 3),
+                  altitudeMode: 'CLAMP_TO_GROUND',
+                });
+                pl.coordinates = l.coordinates.map((pt) => ({ lat: pt.lat, lng: pt.lng }));
+                map3d.appendChild(pl);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        } catch {
+          // Fallback: classic 2D tilt 45°
+          if (map) {
+            map.setMapTypeId('satellite');
+            map.setTilt(45);
+            map.setHeading(20);
+            if ((map.getZoom() || 0) < 17) map.setZoom(18);
+          }
+          showToast('Activado modo satélite 3D (habilita Billing y Map Tiles API para relieve fotorrealista).', 'warning');
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        if (map3dHostRef.current) map3dHostRef.current.innerHTML = '';
+        map3dRef.current = null;
+      };
+    } else if (map) {
       map.setMapTypeId(viewType);
       map.setTilt(0);
       map.setHeading(0);
     }
-  }, [viewType]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewType, mapReady]);
 
   // Render overlays
   useEffect(() => {
@@ -935,7 +1029,8 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
   // ── VISTA 2: EDITOR DEL MAPA CON BARRAS FLOTANTES ──
   return (
     <div className="relative h-[calc(100vh-48px)] min-h-[540px] rounded-2xl overflow-hidden border border-[var(--loa-border)] shadow-sm">
-      <div ref={mapDivRef} className="w-full h-full" />
+      <div ref={mapDivRef} className={`w-full h-full ${viewType === '3d' ? 'hidden' : 'block'}`} />
+      <div ref={map3dHostRef} className={`w-full h-full ${viewType === '3d' ? 'block' : 'hidden'}`} />
 
       {/* Pill superior izquierda: ← Mis Mapas | Nombre */}
       <div className="absolute top-3 left-3 z-20 flex items-center gap-2 px-2 py-1.5 rounded-2xl bg-[var(--loa-surface)]/95 backdrop-blur-md border border-[var(--loa-border)] shadow-lg">
