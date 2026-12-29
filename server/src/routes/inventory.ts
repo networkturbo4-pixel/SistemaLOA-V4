@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { getUserPermissions, requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
 import { buildUidTag, computeBackpacks } from '../lib/backpack.js';
+import { emitBackpackUpdate, subscribeBackpackStream } from '../lib/backpackEvents.js';
+import { scrapeProductUrl } from '../lib/productScraper.js';
 
 const router = Router();
 
@@ -733,12 +735,22 @@ router.post(
     });
 
     res.json({ ok: true });
+    emitBackpackUpdate(tenantId, { action: 'return', productId: existing.productId });
   },
 );
 
 // ──────────────────────────────────────────────────────────────
 // MOCHILA Y ASIGNACIÓN / DESASIGNACIÓN / TRANSFERENCIA
 // ──────────────────────────────────────────────────────────────
+router.get(
+  '/backpack/stream',
+  requireAuth,
+  requirePermission('mochila.ver', 'mochila.ver_todos', 'inventario.ver', 'inventario.asignar'),
+  (req: AuthRequest, res) => {
+    subscribeBackpackStream(req.user!.tenantId, req, res);
+  },
+);
+
 router.get(
   '/backpack',
   requireAuth,
@@ -856,6 +868,7 @@ router.post(
       return created;
     });
 
+    emitBackpackUpdate(tenantId, { action: 'assign', userId: targetUser.id, productId: product.id });
     res.status(201).json({ ok: true, movement: serializeMovement(movement) });
   },
 );
@@ -968,6 +981,7 @@ router.post(
       return created;
     });
 
+    emitBackpackUpdate(tenantId, { action: 'unassign', userId: targetUser.id, productId: product.id });
     res.status(201).json({ ok: true, movement: serializeMovement(movement) });
   },
 );
@@ -1075,7 +1089,42 @@ router.post(
       });
     });
 
+    emitBackpackUpdate(tenantId, { action: 'transfer', userId: toUser.id, productId: product.id });
     res.status(201).json({ ok: true });
+  },
+);
+
+// ──────────────────────────────────────────────────────────────
+// IMPORTAR INFORMACIÓN Y FOTOS DESDE UNA URL DE PRODUCTO
+// ──────────────────────────────────────────────────────────────
+const fetchUrlSchema = z.object({
+  url: z.string().url('Ingresa una URL válida (https://...)'),
+});
+
+router.post(
+  '/fetch-url',
+  requireAuth,
+  requirePermission('inventario.crear', 'inventario.editar'),
+  async (req: AuthRequest, res) => {
+    const parsed = fetchUrlSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'URL inválida' });
+      return;
+    }
+
+    try {
+      const result = await scrapeProductUrl(parsed.data.url);
+      res.json(result);
+    } catch (err) {
+      res.status(422).json({
+        error:
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Tiempo de espera agotado al leer la URL.'
+            : err instanceof Error
+            ? err.message
+            : 'No se pudo obtener información desde esa URL.',
+      });
+    }
   },
 );
 

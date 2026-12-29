@@ -22,6 +22,7 @@ import {
   ScanLine,
   PanelRightOpen,
   PanelRightClose,
+  Sparkles,
 } from 'lucide-react';
 import { useDesign, getModalStyleClass } from '../context/DesignContext';
 import { apiRequest } from '../lib/api';
@@ -146,6 +147,7 @@ export function InventoryProductModal({
   // Photos
   const [photos, setPhotos] = useState<string[]>([]);
   const [photoUrlInput, setPhotoUrlInput] = useState('');
+  const [importingUrl, setImportingUrl] = useState(false);
 
   const [saving, setSaving] = useState(false);
 
@@ -386,11 +388,101 @@ export function InventoryProductModal({
     e.target.value = '';
   };
 
-  const handleAddPhotoUrl = () => {
-    const url = photoUrlInput.trim();
+  const handleAddPhotoUrl = async (overrideUrl?: string) => {
+    const url = (overrideUrl ?? photoUrlInput).trim();
     if (!url) return;
-    setPhotos((prev) => [...prev, url]);
-    setPhotoUrlInput('');
+
+    if (!/^https?:\/\//i.test(url) && !url.startsWith('data:image/')) {
+      showToast('Pega una URL válida que empiece con https://', 'warning');
+      return;
+    }
+
+    const isDirectImage =
+      url.startsWith('data:image/') ||
+      /\.(jpe?g|png|webp|gif|avif|svg)(\?.*)?$/i.test(url);
+
+    if (isDirectImage) {
+      setPhotos((prev) => (prev.includes(url) ? prev : [...prev, url]));
+      setPhotoUrlInput('');
+      return;
+    }
+
+    // Es una URL de página de producto: importar datos y foto desde el backend
+    setImportingUrl(true);
+    try {
+      const res = await apiRequest<{
+        kind: 'image' | 'product';
+        url: string;
+        sourceDomain: string;
+        name?: string;
+        description?: string;
+        brand?: string;
+        model?: string;
+        sku?: string;
+        price?: number | null;
+        currency?: 'PEN' | 'USD' | 'EUR';
+        images: string[];
+      }>('/inventory/fetch-url', {
+        method: 'POST',
+        body: JSON.stringify({ url }),
+      });
+
+      if (res.kind === 'image') {
+        setPhotos((prev) => (prev.includes(res.url) ? prev : [...prev, res.url]));
+        setPhotoUrlInput('');
+        showToast('Imagen agregada desde URL', 'success');
+        return;
+      }
+
+      const filled: string[] = [];
+      if (res.name && !name.trim()) {
+        setName(res.name);
+        filled.push('nombre');
+      }
+      if (res.description && !description.trim()) {
+        setDescription(res.description);
+        filled.push('descripción');
+      }
+      if (res.brand && !brand.trim()) {
+        setBrand(res.brand);
+        filled.push('marca');
+      }
+      if (res.model && !model.trim()) {
+        setModel(res.model);
+        filled.push('modelo');
+      }
+      if (res.price && (!Number(purchasePrice) || Number(purchasePrice) === 0)) {
+        setPurchasePrice(res.price.toFixed(2));
+        filled.push('costo');
+      }
+      if (res.currency) {
+        setCurrency(res.currency);
+      }
+      if (Array.isArray(res.images) && res.images.length > 0) {
+        setPhotos((prev) => {
+          const next = [...prev];
+          for (const img of res.images) {
+            if (!next.includes(img)) next.push(img);
+          }
+          return next;
+        });
+        filled.push(`${res.images.length} foto${res.images.length === 1 ? '' : 's'}`);
+      }
+
+      setPhotoUrlInput('');
+      if (filled.length > 0) {
+        showToast(`Importado desde ${res.sourceDomain}: ${filled.join(', ')}`, 'success');
+      } else {
+        showToast(`No se encontraron nuevos datos en ${res.sourceDomain}`, 'warning');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo importar información desde la URL',
+        'error',
+      );
+    } finally {
+      setImportingUrl(false);
+    }
   };
 
   const handleSetMainPhoto = (idx: number) => {
@@ -1298,26 +1390,45 @@ export function InventoryProductModal({
                       Subir Imágenes Locales
                     </button>
 
-                    <div className="flex gap-2">
-                      <input
-                        value={photoUrlInput}
-                        onChange={(e) => setPhotoUrlInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddPhotoUrl();
-                          }
-                        }}
-                        placeholder="O pega URL (https://...)"
-                        className={inputCls}
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddPhotoUrl}
-                        className="shrink-0 px-3 h-10 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-semibold text-[var(--loa-text)] cursor-pointer"
-                      >
-                        + URL
-                      </button>
+                    <div className="space-y-1.5">
+                      <div className="flex gap-1.5">
+                        <input
+                          value={photoUrlInput}
+                          onChange={(e) => setPhotoUrlInput(e.target.value)}
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData.getData('text').trim();
+                            if (/^https?:\/\//i.test(pasted) && !/\.(jpe?g|png|webp|gif|avif|svg)(\?.*)?$/i.test(pasted)) {
+                              setPhotoUrlInput(pasted);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddPhotoUrl();
+                            }
+                          }}
+                          placeholder="URL imagen o web del producto..."
+                          disabled={importingUrl}
+                          className={`${inputCls} min-w-0 flex-1`}
+                        />
+                        <button
+                          type="button"
+                          disabled={importingUrl || !photoUrlInput.trim()}
+                          onClick={() => handleAddPhotoUrl()}
+                          title="Agregar imagen o auto-rellenar datos desde la web del producto"
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 h-10 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[11.5px] font-semibold text-[var(--loa-text)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          {importingUrl ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Sparkles size={13} className="text-[var(--loa-accent)]" />
+                          )}
+                          <span>{importingUrl ? 'Leyendo' : 'Importar'}</span>
+                        </button>
+                      </div>
+                      <p className="text-[10.5px] text-[var(--loa-text-muted)]">
+                        Pega el link de una tienda (ej. Promelsa) para auto-rellenar nombre, marca, descripción y foto.
+                      </p>
                     </div>
 
                     {photos.length === 0 ? (

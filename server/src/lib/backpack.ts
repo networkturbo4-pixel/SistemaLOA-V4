@@ -1,4 +1,5 @@
 import { prisma } from './prisma.js';
+import { emitBackpackUpdate } from './backpackEvents.js';
 
 export interface BackpackAlert {
   severity: 'danger' | 'warning';
@@ -404,6 +405,10 @@ export async function deductActItemsFromBackpack(params: {
       },
     });
     deductedCount += 1;
+  }
+
+  if (deductedCount > 0) {
+    emitBackpackUpdate(tenantId, { action: 'act-deduct', userId: tech.id });
   }
 
   return deductedCount;

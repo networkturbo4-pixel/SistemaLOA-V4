@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback, useMemo, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Backpack,
   Search,
   Loader2,
   Box,
@@ -55,6 +54,8 @@ export function BackpackPage() {
   const primaryBtn = getButtonClasses();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [sseConnected, setSseConnected] = useState(false);
   const [backpacks, setBackpacks] = useState<BackpackUserSummary[]>([]);
   const [canViewAll, setCanViewAll] = useState(false);
   const [canAssign, setCanAssign] = useState(false);
@@ -72,8 +73,9 @@ export function BackpackPage() {
   const [actionNotes, setActionNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadBackpacks = useCallback(async () => {
-    setLoading(true);
+  const loadBackpacks = useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true);
+    else setLoading(true);
     try {
       const res = await apiRequest<BackpackResponse>('/inventory/backpack');
       setBackpacks(res.backpacks || []);
@@ -85,14 +87,39 @@ export function BackpackPage() {
           : res.backpacks?.[0]?.userId || '',
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al cargar mochilas', 'error');
+      if (!silent) {
+        showToast(err instanceof Error ? err.message : 'Error al cargar mochilas', 'error');
+      }
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [showToast]);
 
   useEffect(() => {
-    loadBackpacks();
+    loadBackpacks(false);
+  }, [loadBackpacks]);
+
+  // Actualización en tiempo real mediante SSE
+  useEffect(() => {
+    const es = new EventSource('/api/inventory/backpack/stream', { withCredentials: true });
+
+    const onConnected = () => setSseConnected(true);
+    const onUpdated = () => {
+      loadBackpacks(true);
+    };
+    const onError = () => setSseConnected(false);
+
+    es.addEventListener('connected', onConnected);
+    es.addEventListener('backpack-updated', onUpdated);
+    es.onerror = onError;
+
+    return () => {
+      es.removeEventListener('connected', onConnected);
+      es.removeEventListener('backpack-updated', onUpdated);
+      es.close();
+      setSseConnected(false);
+    };
   }, [loadBackpacks]);
 
   const filteredUsers = useMemo(() => {
@@ -200,31 +227,30 @@ export function BackpackPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] flex items-center justify-center shrink-0">
-            <Backpack size={20} strokeWidth={1.9} />
-          </div>
-          <div>
-            <h1 className="text-[19px] font-semibold text-[var(--loa-text)] tracking-tight leading-tight">
-              {canViewAll ? 'Mochilas del Personal' : 'Mi Mochila'}
-            </h1>
-            <p className="text-[12.5px] text-[var(--loa-text-muted)]">
-              Productos en custodia separados por tipo: Simple, A Granel y EPP / Seg.
-            </p>
-          </div>
+      {!canViewAll && (
+        <div className="flex items-center justify-end gap-2">
+          <span
+            className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--loa-text-muted)]"
+            title={sseConnected ? 'Actualización en tiempo real activa' : 'Reconectando...'}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                sseConnected ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+              }`}
+            />
+            {sseConnected ? 'En vivo' : 'Sin conexión live'}
+          </span>
+          <button
+            type="button"
+            onClick={() => loadBackpacks(true)}
+            title="Actualizar mochila"
+            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] cursor-pointer"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            Actualizar
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={loadBackpacks}
-          className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text)] cursor-pointer"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          Actualizar
-        </button>
-      </div>
+      )}
 
       {loading && backpacks.length === 0 ? (
         <div className="loa-card py-24 flex items-center justify-center">
@@ -238,9 +264,9 @@ export function BackpackPage() {
         >
           {/* Lista de usuarios (solo cuando puede ver todos) */}
           {canViewAll && (
-            <div className="loa-card overflow-hidden flex flex-col max-h-[calc(100vh-150px)]">
-              <div className="p-3 border-b border-[var(--loa-border)]">
-                <div className="relative">
+            <div className="loa-card overflow-hidden flex flex-col max-h-[calc(100vh-110px)]">
+              <div className="p-3 border-b border-[var(--loa-border)] flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
                   <Search
                     size={14}
                     className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)] pointer-events-none"
@@ -252,6 +278,23 @@ export function BackpackPage() {
                     className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--loa-surface-muted)]/60 border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none text-[12.5px] text-[var(--loa-text)]"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => loadBackpacks(true)}
+                  title={
+                    sseConnected
+                      ? 'Actualizar (En vivo vía SSE activo)'
+                      : 'Actualizar mochilas'
+                  }
+                  className="relative shrink-0 w-9 h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] flex items-center justify-center text-[var(--loa-text-secondary)] cursor-pointer transition-colors"
+                >
+                  <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[var(--loa-surface)] ${
+                      sseConnected ? 'bg-emerald-500' : 'bg-slate-400'
+                    }`}
+                  />
+                </button>
               </div>
 
               <div className="flex-1 overflow-y-auto divide-y divide-[var(--loa-border)]">

@@ -75,8 +75,8 @@ export function InventoryAssignTab() {
   const [selectedEntryKey, setSelectedEntryKey] = useState('');
   const [condition, setCondition] = useState<ReturnCondition>('BUENO');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [bpRes, prodRes] = await Promise.all([
         apiRequest<BackpackResponse>('/inventory/backpack'),
@@ -86,14 +86,29 @@ export function InventoryAssignTab() {
       setProducts(prodRes.items || []);
       setSelectedUserId((prev) => prev || bpRes.backpacks?.[0]?.userId || '');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al cargar datos de asignación', 'error');
+      if (!silent) {
+        showToast(err instanceof Error ? err.message : 'Error al cargar datos de asignación', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [showToast]);
 
   useEffect(() => {
-    loadData();
+    loadData(false);
+  }, [loadData]);
+
+  // Sincronización en tiempo real mediante SSE
+  useEffect(() => {
+    const es = new EventSource('/api/inventory/backpack/stream', { withCredentials: true });
+    const onUpdated = () => {
+      loadData(true);
+    };
+    es.addEventListener('backpack-updated', onUpdated);
+    return () => {
+      es.removeEventListener('backpack-updated', onUpdated);
+      es.close();
+    };
   }, [loadData]);
 
   const activeUser = useMemo(
