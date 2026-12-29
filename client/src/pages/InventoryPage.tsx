@@ -43,6 +43,7 @@ import { InventoryCategoriesDrawer } from '../components/InventoryCategoriesDraw
 import { InventoryBarcodeTab } from '../components/InventoryBarcodeTab';
 import { InventoryHistoryTab } from '../components/InventoryHistoryTab';
 import { InventoryAssignTab } from '../components/InventoryAssignTab';
+import { InventoryRequestsTab } from '../components/InventoryRequestsTab';
 
 type InventoryTab = 'catalog' | 'barcodes' | 'assign' | 'fixed-assets' | 'history' | 'requests';
 
@@ -1289,6 +1290,16 @@ export function InventoryPage() {
             transition={{ duration: 0.15 }}
           >
             <InventoryHistoryTab />
+          </motion.div>
+        ) : activeTab === 'requests' ? (
+          <motion.div
+            key="requests"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.15 }}
+          >
+            <InventoryRequestsTab />
           </motion.div>
         ) : (
           <motion.div
