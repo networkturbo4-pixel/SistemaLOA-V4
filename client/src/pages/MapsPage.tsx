@@ -402,6 +402,12 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
 
     return () => {
       cancelled = true;
+      if (mapRef.current && window.google?.maps?.event) {
+        window.google.maps.event.clearInstanceListeners(mapRef.current);
+      }
+      if (mapDivRef.current) {
+        mapDivRef.current.innerHTML = '';
+      }
       mapRef.current = null;
       setMapReady(false);
     };
@@ -874,13 +880,13 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
   if (mode === 'gallery') {
     const projects = data?.projects || [];
     return (
-      <div className="space-y-4">
+      <div key="maps-gallery" className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[12.5px] text-[var(--loa-text-muted)]">
-              {projects.length} mapa{projects.length === 1 ? '' : 's'} guardado{projects.length === 1 ? '' : 's'} ·{' '}
-              {data?.clients.length || 0} clientes con GPS
-            </p>
+          <div className="flex items-center gap-2.5 text-[12.5px] text-[var(--loa-text-muted)]">
+            <span className="px-2.5 py-1 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] font-medium text-[var(--loa-text)]">
+              {projects.length} mapa{projects.length === 1 ? '' : 's'}
+            </span>
+            <span>{data?.clients.length || 0} clientes con GPS</span>
           </div>
           <button
             type="button"
@@ -893,53 +899,98 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {projects.map((p) => (
-            <div key={p.id} className="loa-card overflow-hidden flex flex-col">
-              <div className="h-2 w-full" style={{ backgroundColor: p.color || '#2563EB' }} />
-              <div className="p-5 flex-1 flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="text-[15.5px] font-semibold truncate">{p.name}</h3>
-                    <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
-                      {p.district || 'Sin zona'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteProject(p)}
-                    className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
-                    title="Eliminar mapa"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="p-2 rounded-xl bg-[var(--loa-surface-muted)]/50">
-                    <p className="text-[15px] font-bold tabular-nums">{p.totalNodes}</p>
-                    <p className="text-[10.5px] text-[var(--loa-text-muted)]">Nodos</p>
-                  </div>
-                  <div className="p-2 rounded-xl bg-[var(--loa-surface-muted)]/50">
-                    <p className="text-[15px] font-bold tabular-nums">{p.totalDistanceKm}</p>
-                    <p className="text-[10.5px] text-[var(--loa-text-muted)]">Km FO</p>
-                  </div>
-                  <div className="p-2 rounded-xl bg-[var(--loa-surface-muted)]/50">
-                    <p className="text-[15px] font-bold tabular-nums">{p.totalAreas}</p>
-                    <p className="text-[10.5px] text-[var(--loa-text-muted)]">Zonas</p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenProject(p.id)}
-                  className="mt-auto w-full h-9 rounded-xl bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] text-[12.5px] font-semibold cursor-pointer hover:opacity-90"
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {projects.map((p) => {
+            const accent = p.color || '#2563EB';
+            return (
+              <div
+                key={p.id}
+                onClick={() => handleOpenProject(p.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') handleOpenProject(p.id);
+                }}
+                className="group loa-card overflow-hidden flex flex-col text-left cursor-pointer hover:border-[var(--loa-border-strong)] hover:shadow-md transition-all"
+              >
+                {/* Cabecera visual limpia con patrón sutil */}
+                <div
+                  className="relative h-28 w-full p-4 flex flex-col justify-between overflow-hidden"
+                  style={{
+                    background: `linear-gradient(135deg, ${accent}22 0%, ${accent}08 100%)`,
+                  }}
                 >
-                  Abrir mapa
-                </button>
+                  <div
+                    className="absolute inset-0 opacity-30 pointer-events-none"
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(circle at 1px 1px, currentColor 1px, transparent 0)',
+                      backgroundSize: '18px 18px',
+                      color: accent,
+                    }}
+                  />
+                  <div className="relative z-10 flex items-center justify-between gap-2">
+                    <span
+                      className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0"
+                      style={{ backgroundColor: accent }}
+                    >
+                      <MapIcon size={17} />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteProject(p);
+                      }}
+                      className="w-8 h-8 rounded-lg bg-[var(--loa-surface)]/85 hover:bg-rose-500 hover:text-white text-[var(--loa-text-muted)] flex items-center justify-center cursor-pointer transition-colors opacity-80 group-hover:opacity-100"
+                      title="Eliminar mapa"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                  <div className="relative z-10 flex items-center gap-1.5">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[var(--loa-surface)]/90 border border-[var(--loa-border)] text-[11px] font-medium text-[var(--loa-text)]">
+                      {p.district || 'General'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Cuerpo compacto */}
+                <div className="p-4 flex-1 flex flex-col gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-[15px] font-semibold text-[var(--loa-text)] truncate">
+                      {p.name}
+                    </h3>
+                    {p.description && (
+                      <p className="text-[12px] text-[var(--loa-text-muted)] truncate mt-0.5">
+                        {p.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2.5 mt-auto border-t border-[var(--loa-border)] text-[12px]">
+                    <div className="flex items-center gap-3 text-[var(--loa-text-secondary)]">
+                      <span>
+                        <strong className="text-[var(--loa-text)] tabular-nums">{p.totalNodes}</strong> nodos
+                      </span>
+                      <span>
+                        <strong className="text-[var(--loa-text)] tabular-nums">{p.totalDistanceKm}</strong> km
+                      </span>
+                      <span>
+                        <strong className="text-[var(--loa-text)] tabular-nums">{p.totalAreas}</strong> zonas
+                      </span>
+                    </div>
+                    <span
+                      className="font-semibold text-[12px] group-hover:translate-x-0.5 transition-transform shrink-0"
+                      style={{ color: accent }}
+                    >
+                      Abrir →
+                    </span>
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Modal Nuevo Mapa */}
@@ -1028,7 +1079,7 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
 
   // ── VISTA 2: EDITOR DEL MAPA CON BARRAS FLOTANTES ──
   return (
-    <div className="relative h-[calc(100vh-48px)] min-h-[540px] rounded-2xl overflow-hidden border border-[var(--loa-border)] shadow-sm">
+    <div key="maps-editor" className="relative h-[calc(100vh-48px)] min-h-[540px] rounded-2xl overflow-hidden border border-[var(--loa-border)] shadow-sm">
       <div ref={mapDivRef} className={`w-full h-full ${viewType === '3d' ? 'hidden' : 'block'}`} />
       <div ref={map3dHostRef} className={`w-full h-full ${viewType === '3d' ? 'block' : 'hidden'}`} />
 
