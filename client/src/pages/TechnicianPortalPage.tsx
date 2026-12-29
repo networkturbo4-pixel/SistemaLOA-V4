@@ -319,86 +319,43 @@ export function TechnicianPortalPage({
             </div>
           </form>
         ) : tab === 'home' ? (
-          <div className="space-y-5">
-            {/* Hero Card */}
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="rounded-[24px] p-5 sm:p-6 bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] shadow-[var(--loa-shadow-popover)] space-y-5"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="text-[12px] opacity-75">Total de Actas</p>
-                  <div className="text-[36px] font-bold tracking-tight tabular-nums leading-none">
-                    {acts.length}
-                  </div>
-                  <p className="text-[12px] opacity-75 pt-1">
-                    {inProgressCount} en proceso · {completedCount} completada{completedCount === 1 ? '' : 's'}
-                  </p>
-                </div>
-
-                <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--loa-surface)] text-[var(--loa-text)] shrink-0">
-                  {user.tenant?.name || 'Campo'}
-                </span>
+          <div className="space-y-3">
+            {loading ? (
+              <div className="loa-card py-16 flex items-center justify-center">
+                <Loader2 size={22} className="animate-spin text-[var(--loa-text-muted)]" />
               </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={openNewAct}
-                  className="h-11 rounded-full bg-[var(--loa-surface)] text-[var(--loa-text)] text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer transition-opacity"
-                >
-                  <Plus size={15} />
-                  Nueva acta
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter('En Proceso');
-                    setTab('acts');
-                  }}
-                  className="h-11 rounded-full bg-[var(--loa-surface)] text-[var(--loa-text)] text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer transition-opacity"
-                >
-                  <ListFilter size={15} />
-                  En proceso
-                </button>
+            ) : acts.length === 0 ? (
+              <div className="loa-card py-14 px-5 text-center space-y-1.5">
+                <p className="text-[14.5px] font-semibold text-[var(--loa-text)]">
+                  No tienes actas activas
+                </p>
+                <p className="text-[12.5px] text-[var(--loa-text-muted)]">
+                  Cuando te asignen una nueva instalación aparecerá aquí.
+                </p>
               </div>
-            </motion.div>
-
-            {/* Acta destacada con progreso 3 pasos */}
-            {!loading && currentAct && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-[14.5px] font-semibold">En seguimiento</h2>
-                  <button
-                    type="button"
-                    onClick={() => setTab('acts')}
-                    className="text-[12.5px] font-medium text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)] cursor-pointer"
-                  >
-                    Ver todas
-                  </button>
-                </div>
-                <div className="loa-card p-5 space-y-3.5">
+            ) : (
+              acts.map((actItem) => (
+                <div key={actItem.id} className="loa-card p-5 space-y-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <span className="text-[11px] text-[var(--loa-text-muted)] block">Código de Acta</span>
-                      <p className="font-mono text-[14px] font-semibold">{currentAct.code}</p>
-                      <p className="text-[13.5px] font-medium mt-0.5 truncate">{currentAct.clientName}</p>
+                      <p className="font-mono text-[14px] font-semibold">{actItem.code}</p>
+                      <p className="text-[13.5px] font-medium mt-0.5 truncate">{actItem.clientName}</p>
                       <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
-                        {currentAct.installAddress || 'Sin dirección'}
+                        {actItem.installAddress || 'Sin dirección'}
                       </p>
                     </div>
-                    <span className={getBadgeClasses(statusTone(currentAct.finalStatus))}>
-                      {currentAct.finalStatus}
+                    <span className={getBadgeClasses(statusTone(actItem.finalStatus))}>
+                      {actItem.finalStatus}
                     </span>
                   </div>
 
-                  <StatusStepper status={currentAct.finalStatus} />
+                  <StatusStepper status={actItem.finalStatus} />
 
                   <div className="pt-2 border-t border-[var(--loa-border)] flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => setViewingAct(currentAct)}
+                      onClick={() => setViewingAct(actItem)}
                       className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border border-[var(--loa-border)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium text-[var(--loa-text-secondary)] cursor-pointer"
                     >
                       <ExternalLink size={13} />
@@ -406,7 +363,7 @@ export function TechnicianPortalPage({
                     </button>
                     <button
                       type="button"
-                      onClick={() => openEditAct(currentAct)}
+                      onClick={() => openEditAct(actItem)}
                       className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] text-[12.5px] font-medium cursor-pointer"
                     >
                       <Pencil size={13} />
@@ -414,7 +371,7 @@ export function TechnicianPortalPage({
                     </button>
                   </div>
                 </div>
-              </div>
+              ))
             )}
           </div>
         ) : tab === 'acts' ? (

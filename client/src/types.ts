@@ -387,6 +387,8 @@ export interface ReceiptItem {
 
 export interface EquipmentEntry {
   id: string;
+  productId?: string;
+  code?: string;
   type: string;
   brand: string;
   model: string;
@@ -397,6 +399,8 @@ export interface EquipmentEntry {
 
 export interface MaterialEntry {
   id: string;
+  productId?: string;
+  code?: string;
   name: string;
   qty: number;
   unit: string;

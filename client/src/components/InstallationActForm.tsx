@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   QrCode,
@@ -17,6 +17,8 @@ import {
 import { useDesign } from '../context/DesignContext';
 import { apiRequest } from '../lib/api';
 import type {
+  BackpackEntry,
+  BackpackResponse,
   EquipmentEntry,
   EvidenceEntry,
   FacturaloLookupResult,
@@ -121,8 +123,72 @@ export function InstallationActForm({
   const [lookingUp, setLookingUp] = useState(false);
   const [geolocating, setGeolocating] = useState(false);
   const [selectedEvidenceType, setSelectedEvidenceType] = useState('Foto Router / ONT (MAC)');
+  const [backpackItems, setBackpackItems] = useState<BackpackEntry[]>([]);
+  const [loadingBackpack, setLoadingBackpack] = useState(false);
   const galleryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
+
+  const techUserId = value.assignedTechId || value.responsibleTechId || users[0]?.id || '';
+
+  const loadTechBackpack = useCallback(async () => {
+    setLoadingBackpack(true);
+    try {
+      const qs = techUserId ? `?userId=${encodeURIComponent(techUserId)}` : '';
+      const res = await apiRequest<BackpackResponse>(`/inventory/backpack${qs}`);
+      const items = res.backpacks?.[0]?.items || [];
+      setBackpackItems(items);
+    } catch {
+      setBackpackItems([]);
+    } finally {
+      setLoadingBackpack(false);
+    }
+  }, [techUserId]);
+
+  useEffect(() => {
+    loadTechBackpack();
+  }, [loadTechBackpack]);
+
+  useEffect(() => {
+    const es = new EventSource('/api/inventory/backpack/stream', { withCredentials: true });
+    const onUpdated = () => loadTechBackpack();
+    es.addEventListener('backpack-updated', onUpdated);
+    return () => {
+      es.removeEventListener('backpack-updated', onUpdated);
+      es.close();
+    };
+  }, [loadTechBackpack]);
+
+  const backpackEquipments = backpackItems.filter((i) => i.productType === 'SIMPLE');
+  const backpackMaterials = backpackItems.filter((i) => i.productType === 'BULK' || i.productType === 'EPP');
+
+  const addEquipmentFromBackpack = (item: BackpackEntry) => {
+    const entry: EquipmentEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productId: item.productId,
+      code: item.code,
+      type: item.category || 'Equipo',
+      brand: '',
+      model: item.name,
+      serial: item.serialMac || item.barcode || '',
+      mac: '',
+      action: 'Instalado',
+    };
+    patch({ equipments: [...(value.equipments || []), entry] });
+    showToast(`${item.name} agregado al acta`, 'success');
+  };
+
+  const addMaterialFromBackpack = (item: BackpackEntry) => {
+    const entry: MaterialEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productId: item.productId,
+      code: item.code,
+      name: item.variantName ? `${item.name} (${item.variantName})` : item.name,
+      qty: 1,
+      unit: item.unit.toLowerCase().includes('metro') ? 'm' : 'und',
+    };
+    patch({ materials: [...(value.materials || []), entry] });
+    showToast(`${item.name} agregado al acta`, 'success');
+  };
 
   const patch = (partial: Partial<Omit<InstallationActItem, 'id'>>) => {
     onChange({ ...value, ...partial });
@@ -812,14 +878,39 @@ export function InstallationActForm({
           </button>
         </div>
 
-        <div className="p-3 rounded-xl border border-violet-500/25 bg-violet-500/5">
+        <div className="p-3 rounded-xl border border-violet-500/25 bg-violet-500/5 space-y-2">
           <p className="text-[12px] font-semibold text-violet-600 dark:text-violet-400 flex items-center gap-1.5">
             <Briefcase size={13} />
             Equipos en Mochila del Técnico (Clic para instalar)
+            {loadingBackpack && <Loader2 size={12} className="animate-spin ml-1" />}
           </p>
-          <p className="text-[11px] text-[var(--loa-text-muted)] mt-0.5">
-            Sin equipos disponibles en la mochila del técnico seleccionado.
-          </p>
+          {backpackEquipments.length === 0 ? (
+            <p className="text-[11px] text-[var(--loa-text-muted)]">
+              Sin equipos disponibles en la mochila del técnico seleccionado.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {backpackEquipments.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => addEquipmentFromBackpack(item)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-violet-400/40 bg-[var(--loa-surface)] hover:bg-violet-500/10 text-[11.5px] font-medium text-[var(--loa-text)] cursor-pointer transition-colors"
+                >
+                  <Plus size={12} className="text-violet-500 shrink-0" />
+                  <span className="truncate max-w-[180px]">{item.name}</span>
+                  {item.serialMac && (
+                    <span className="font-mono text-[10px] text-[var(--loa-text-muted)]">
+                      ({item.serialMac})
+                    </span>
+                  )}
+                  <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-600 dark:text-violet-400 text-[10px] font-bold tabular-nums">
+                    {item.quantity}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {!value.equipments || value.equipments.length === 0 ? (
@@ -901,14 +992,34 @@ export function InstallationActForm({
           </button>
         </div>
 
-        <div className="p-3 rounded-xl border border-cyan-500/25 bg-cyan-500/5">
+        <div className="p-3 rounded-xl border border-cyan-500/25 bg-cyan-500/5 space-y-2">
           <p className="text-[12px] font-semibold text-cyan-600 dark:text-cyan-400 flex items-center gap-1.5">
             <Wrench size={13} />
             Materiales en Mochila del Técnico (Clic para usar)
+            {loadingBackpack && <Loader2 size={12} className="animate-spin ml-1" />}
           </p>
-          <p className="text-[11px] text-[var(--loa-text-muted)] mt-0.5">
-            Sin materiales disponibles en la mochila del técnico seleccionado.
-          </p>
+          {backpackMaterials.length === 0 ? (
+            <p className="text-[11px] text-[var(--loa-text-muted)]">
+              Sin materiales disponibles en la mochila del técnico seleccionado.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {backpackMaterials.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => addMaterialFromBackpack(item)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-cyan-400/40 bg-[var(--loa-surface)] hover:bg-cyan-500/10 text-[11.5px] font-medium text-[var(--loa-text)] cursor-pointer transition-colors"
+                >
+                  <Plus size={12} className="text-cyan-500 shrink-0" />
+                  <span className="truncate max-w-[180px]">{item.name}</span>
+                  <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 text-[10px] font-bold tabular-nums">
+                    {item.quantity} {item.unit}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {!value.materials || value.materials.length === 0 ? (
