@@ -313,3 +313,90 @@ export async function testMikroTikConnection(config: MikroTikConfig): Promise<Mi
     },
   };
 }
+
+/**
+ * Corta un cliente PPPoE inmediatamente: deshabilita el secret y desconecta su sesión activa.
+ */
+export async function suspendPppoeUser(
+  config: MikroTikConfig,
+  username: string,
+): Promise<{ success: boolean; message: string }> {
+  const user = username.trim();
+  if (!user) return { success: false, message: 'Usuario PPPoE requerido.' };
+
+  const [secretRes, activeRes] = await Promise.all([
+    queryMikroTikRows(config, ['/ppp/secret/print', `?name=${user}`], 7000),
+    queryMikroTikRows(config, ['/ppp/active/print', `?name=${user}`], 7000),
+  ]);
+
+  if (!secretRes.success) {
+    return { success: false, message: secretRes.error || 'No se pudo consultar el secret PPPoE.' };
+  }
+
+  const cmds: string[][] = [];
+  for (const row of secretRes.rows) {
+    if (row['.id']) {
+      cmds.push(['/ppp/secret/set', `=.id=${row['.id']}`, '=disabled=yes']);
+    }
+  }
+  for (const row of activeRes.rows) {
+    if (row['.id']) {
+      cmds.push(['/ppp/active/remove', `=.id=${row['.id']}`]);
+    }
+  }
+
+  if (cmds.length === 0) {
+    return { success: false, message: `No se encontró el usuario PPPoE "${user}" en el MikroTik.` };
+  }
+
+  const exec = await executeRouterOsCommands(config, cmds, 8000);
+  if (!exec.success) {
+    return { success: false, message: exec.error || 'Error ejecutando corte en RouterOS.' };
+  }
+  const trap = extractTrapError(exec.sentences);
+  if (trap) return { success: false, message: trap };
+
+  return {
+    success: true,
+    message: `Servicio PPPoE "${user}" cortado (${activeRes.rows.length} sesión desconectada).`,
+  };
+}
+
+/**
+ * Reactiva un cliente PPPoE habilitando nuevamente su secret.
+ */
+export async function reactivatePppoeUser(
+  config: MikroTikConfig,
+  username: string,
+): Promise<{ success: boolean; message: string }> {
+  const user = username.trim();
+  if (!user) return { success: false, message: 'Usuario PPPoE requerido.' };
+
+  const secretRes = await queryMikroTikRows(config, ['/ppp/secret/print', `?name=${user}`], 7000);
+  if (!secretRes.success) {
+    return { success: false, message: secretRes.error || 'No se pudo consultar el secret PPPoE.' };
+  }
+
+  const cmds: string[][] = [];
+  for (const row of secretRes.rows) {
+    if (row['.id']) {
+      cmds.push(['/ppp/secret/set', `=.id=${row['.id']}`, '=disabled=no']);
+    }
+  }
+
+  if (cmds.length === 0) {
+    return { success: false, message: `No se encontró el secret PPPoE "${user}" en el MikroTik.` };
+  }
+
+  const exec = await executeRouterOsCommands(config, cmds, 8000);
+  if (!exec.success) {
+    return { success: false, message: exec.error || 'Error reactivando en RouterOS.' };
+  }
+  const trap = extractTrapError(exec.sentences);
+  if (trap) return { success: false, message: trap };
+
+  return {
+    success: true,
+    message: `Servicio PPPoE "${user}" reactivado correctamente.`,
+  };
+}

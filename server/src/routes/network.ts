@@ -5,6 +5,8 @@ import { requireAuth, requirePermission, type AuthRequest } from '../middleware/
 import {
   parseMikroTikConnection,
   queryMikroTikRows,
+  reactivatePppoeUser,
+  suspendPppoeUser,
   testMikroTikConnection,
 } from '../lib/mikrotik.js';
 import {
@@ -126,6 +128,66 @@ router.post(
     }
 
     res.json({ ok: true, command: parsed.data.command, count: result.rows.length, rows: result.rows });
+  },
+);
+
+const pppoeActionSchema = z.object({
+  username: z.string().min(1, 'Usuario PPPoE requerido'),
+});
+
+router.post(
+  '/mikrotik/:id/pppoe/suspend',
+  requireAuth,
+  requirePermission('red.gestionar', 'api.gestionar'),
+  async (req: AuthRequest, res) => {
+    const tenantId = req.user!.tenantId;
+    const id = String(req.params.id);
+    const parsed = pppoeActionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+      return;
+    }
+
+    const conn = await prisma.apiConnection.findFirst({ where: { id, tenantId } });
+    if (!conn) {
+      res.status(404).json({ error: 'Equipo MikroTik no encontrado.' });
+      return;
+    }
+
+    const result = await suspendPppoeUser(parseMikroTikConnection(conn), parsed.data.username);
+    if (!result.success) {
+      res.status(502).json({ ok: false, error: result.message });
+      return;
+    }
+    res.json({ ok: true, message: result.message });
+  },
+);
+
+router.post(
+  '/mikrotik/:id/pppoe/reactivate',
+  requireAuth,
+  requirePermission('red.gestionar', 'api.gestionar'),
+  async (req: AuthRequest, res) => {
+    const tenantId = req.user!.tenantId;
+    const id = String(req.params.id);
+    const parsed = pppoeActionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+      return;
+    }
+
+    const conn = await prisma.apiConnection.findFirst({ where: { id, tenantId } });
+    if (!conn) {
+      res.status(404).json({ error: 'Equipo MikroTik no encontrado.' });
+      return;
+    }
+
+    const result = await reactivatePppoeUser(parseMikroTikConnection(conn), parsed.data.username);
+    if (!result.success) {
+      res.status(502).json({ ok: false, error: result.message });
+      return;
+    }
+    res.json({ ok: true, message: result.message });
   },
 );
 

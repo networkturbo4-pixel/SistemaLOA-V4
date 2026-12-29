@@ -14,10 +14,14 @@ import {
   HardDrive,
   Clock,
   Wifi,
+  Terminal,
+  Power,
+  PowerOff,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
 import { apiRequest } from '../lib/api';
 import type { NavPage } from '../types';
+import { MikroTikScriptModal } from '../components/MikroTikScriptModal';
 
 interface NetworkDevice {
   id: string;
@@ -83,10 +87,12 @@ type MkQuery = '/ppp/active/print' | '/ppp/secret/print' | '/interface/print' | 
 type OltView = 'olts' | 'onus' | 'unconfigured';
 
 export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => void }) {
-  const { showToast, getButtonClasses } = useDesign();
+  const { showToast, confirmAction, getButtonClasses } = useDesign();
   const primaryBtn = getButtonClasses();
 
   const [tab, setTab] = useState<NetTab>('mikrotik');
+  const [scriptModalOpen, setScriptModalOpen] = useState(false);
+  const [pppoeActionUser, setPppoeActionUser] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [mikrotiks, setMikrotiks] = useState<NetworkDevice[]>([]);
   const [smartolts, setSmartolts] = useState<NetworkDevice[]>([]);
@@ -159,6 +165,34 @@ export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => vo
     } finally {
       setMkLoadingRows(false);
     }
+  };
+
+  const handlePppoeAction = (username: string, action: 'suspend' | 'reactivate') => {
+    if (!selectedMkId || !username) return;
+    const isCut = action === 'suspend';
+    confirmAction({
+      title: isCut ? 'Cortar servicio PPPoE' : 'Reactivar servicio PPPoE',
+      description: isCut
+        ? `¿Deshabilitar y desconectar inmediatamente a "${username}" en el MikroTik?`
+        : `¿Reactivar el secret PPPoE de "${username}" en el MikroTik?`,
+      confirmText: isCut ? 'Cortar ahora' : 'Reactivar',
+      destructive: isCut,
+      onConfirm: async () => {
+        setPppoeActionUser(username);
+        try {
+          const res = await apiRequest<{ message: string }>(`/network/mikrotik/${selectedMkId}/pppoe/${action}`, {
+            method: 'POST',
+            body: JSON.stringify({ username }),
+          });
+          showToast(res.message, 'success');
+          await handleQueryMikroTik(selectedMkId, mkQuery);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Error ejecutando acción en MikroTik', 'error');
+        } finally {
+          setPppoeActionUser(null);
+        }
+      },
+    });
   };
 
   const handleTestOlt = async (id: string) => {
@@ -255,7 +289,15 @@ export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => vo
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setScriptModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12.5px] font-medium cursor-pointer"
+          >
+            <Terminal size={14} className="text-sky-500" />
+            Script Winbox
+          </button>
           <button
             type="button"
             onClick={loadDevices}
@@ -439,18 +481,53 @@ export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => vo
                               {col}
                             </th>
                           ))}
+                          {(mkQuery === '/ppp/active/print' || mkQuery === '/ppp/secret/print') && (
+                            <th className="px-3.5 py-2.5 font-semibold uppercase tracking-wide text-[10.5px] text-right">
+                              Acción
+                            </th>
+                          )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--loa-border)]">
-                        {filteredMkRows.slice(0, 150).map((row, idx) => (
-                          <tr key={idx} className="hover:bg-[var(--loa-surface-hover)]/40">
-                            {mkColumns.map((col) => (
-                              <td key={col} className="px-3.5 py-2 font-mono whitespace-nowrap">
-                                {row[col] || '—'}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
+                        {filteredMkRows.slice(0, 150).map((row, idx) => {
+                          const pppUser = row.name || '';
+                          const isDisabled = row.disabled === 'true' || row.disabled === 'yes';
+                          const busy = pppoeActionUser === pppUser;
+                          return (
+                            <tr key={idx} className="hover:bg-[var(--loa-surface-hover)]/40">
+                              {mkColumns.map((col) => (
+                                <td key={col} className="px-3.5 py-2 font-mono whitespace-nowrap">
+                                  {row[col] || '—'}
+                                </td>
+                              ))}
+                              {(mkQuery === '/ppp/active/print' || mkQuery === '/ppp/secret/print') && (
+                                <td className="px-3.5 py-2 text-right whitespace-nowrap">
+                                  {mkQuery === '/ppp/active/print' || !isDisabled ? (
+                                    <button
+                                      type="button"
+                                      disabled={busy || !pppUser}
+                                      onClick={() => handlePppoeAction(pppUser, 'suspend')}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                                    >
+                                      {busy ? <Loader2 size={11} className="animate-spin" /> : <PowerOff size={11} />}
+                                      Cortar
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busy || !pppUser}
+                                      onClick={() => handlePppoeAction(pppUser, 'reactivate')}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                                    >
+                                      {busy ? <Loader2 size={11} className="animate-spin" /> : <Power size={11} />}
+                                      Reactivar
+                                    </button>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -640,6 +717,7 @@ export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => vo
           </div>
         </div>
       )}
+      <MikroTikScriptModal open={scriptModalOpen} onClose={() => setScriptModalOpen(false)} />
     </div>
   );
 }
