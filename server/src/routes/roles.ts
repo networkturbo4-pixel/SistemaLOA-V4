@@ -23,6 +23,9 @@ export const PERMISSION_CATALOG = [
   { key: 'inventario.crear', module: 'Inventario', label: 'Crear productos de inventario' },
   { key: 'inventario.editar', module: 'Inventario', label: 'Editar productos de inventario' },
   { key: 'inventario.eliminar', module: 'Inventario', label: 'Eliminar productos de inventario' },
+  { key: 'inventario.asignar', module: 'Inventario', label: 'Asignar, desasignar y transferir productos a mochilas' },
+  { key: 'mochila.ver', module: 'Mochila', label: 'Ver su propia mochila de productos' },
+  { key: 'mochila.ver_todos', module: 'Mochila', label: 'Ver las mochilas de todos los usuarios del tenant' },
   { key: 'mensajes.ver', module: 'Mensajes', label: 'Ver bandeja, cuentas y conversaciones' },
   { key: 'mensajes.enviar', module: 'Mensajes', label: 'Enviar mensajes, plantillas y multimedia' },
   { key: 'mensajes.gestionar', module: 'Mensajes', label: 'Gestionar plantillas, webhooks y publicaciones' },
@@ -44,7 +47,7 @@ const roleSchema = z.object({
   permissions: z.array(z.string()).default([]),
 });
 
-const TECH_ROLE_PERMISSIONS = ['actas.ver', 'actas.crear', 'actas.editar'];
+const TECH_ROLE_PERMISSIONS = ['actas.ver', 'actas.crear', 'actas.editar', 'mochila.ver'];
 
 async function ensureSystemRoles(tenantId: string) {
   const existingTech = await prisma.roleDefinition.findFirst({
