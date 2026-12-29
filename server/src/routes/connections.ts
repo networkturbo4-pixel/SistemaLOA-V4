@@ -33,18 +33,16 @@ function serializeConnection<T extends { apiKey: string; webhookSecret?: string 
 
 router.get('/google-maps-key', requireAuth, async (req: AuthRequest, res) => {
   const tenantId = req.user!.tenantId;
-  const conn = await prisma.apiConnection.findFirst({
-    where: {
-      tenantId,
-      isActive: true,
-      OR: [
-        { provider: { contains: 'google', mode: 'insensitive' } },
-        { name: { contains: 'google maps', mode: 'insensitive' } },
-        { baseUrl: { contains: 'maps.googleapis.com', mode: 'insensitive' } },
-      ],
-    },
+  const conns = await prisma.apiConnection.findMany({
+    where: { tenantId, isActive: true },
     orderBy: { updatedAt: 'desc' },
-    select: { apiKey: true },
+    select: { provider: true, name: true, baseUrl: true, apiKey: true },
+  });
+  const conn = conns.find((c) => {
+    const p = (c.provider || '').toLowerCase();
+    const n = (c.name || '').toLowerCase();
+    const b = (c.baseUrl || '').toLowerCase();
+    return p.includes('google') || n.includes('google maps') || b.includes('maps.googleapis.com');
   });
   res.json({ apiKey: conn?.apiKey?.trim() || '' });
 });
