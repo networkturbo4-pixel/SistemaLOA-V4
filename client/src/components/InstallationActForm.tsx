@@ -138,7 +138,14 @@ export function InstallationActForm({
       const items = res.backpacks?.[0]?.items || [];
       setBackpackItems(items);
     } catch {
-      setBackpackItems([]);
+      try {
+        const selfRes = await apiRequest<{ backpacks?: BackpackResponse['backpacks'] }>(
+          '/inventory/my-backpack',
+        );
+        setBackpackItems(selfRes.backpacks?.[0]?.items || []);
+      } catch {
+        setBackpackItems([]);
+      }
     } finally {
       setLoadingBackpack(false);
     }

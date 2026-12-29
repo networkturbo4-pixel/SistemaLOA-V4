@@ -31,6 +31,24 @@ function serializeConnection<T extends { apiKey: string; webhookSecret?: string 
   };
 }
 
+router.get('/google-maps-key', requireAuth, async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const conn = await prisma.apiConnection.findFirst({
+    where: {
+      tenantId,
+      isActive: true,
+      OR: [
+        { provider: { contains: 'google', mode: 'insensitive' } },
+        { name: { contains: 'google maps', mode: 'insensitive' } },
+        { baseUrl: { contains: 'maps.googleapis.com', mode: 'insensitive' } },
+      ],
+    },
+    orderBy: { updatedAt: 'desc' },
+    select: { apiKey: true },
+  });
+  res.json({ apiKey: conn?.apiKey?.trim() || '' });
+});
+
 router.get('/', requireAuth, requirePermission('api.gestionar'), async (req: AuthRequest, res) => {
   const tenantId = req.user!.tenantId;
   const connections = await prisma.apiConnection.findMany({
@@ -119,6 +137,30 @@ router.post('/test-draft', requireAuth, requirePermission('api.gestionar'), asyn
     const timeout = setTimeout(() => controller.abort(), 6000);
     const isOctuvia = /octuvia/i.test(provider) || /octuvia\.com/i.test(baseUrl);
     const isFacturalo = /facturalo/i.test(provider) || /facturalo\.pe/i.test(baseUrl);
+    const isGoogleMaps = /google/i.test(provider) || /maps\.googleapis\.com/i.test(baseUrl);
+
+    if (isGoogleMaps) {
+      if (!effectiveKey) {
+        clearTimeout(timeout);
+        res.status(400).json({ ok: false, status: 'Ingresa tu API Key de Google Maps para probar' });
+        return;
+      }
+      const r = await fetch(
+        `https://maps.googleapis.com/maps/api/geocode/json?address=Lima,Peru&key=${encodeURIComponent(effectiveKey)}`,
+        { signal: controller.signal },
+      );
+      clearTimeout(timeout);
+      const json = (await r.json().catch(() => ({}))) as any;
+      const ok = r.ok && (json?.status === 'OK' || json?.status === 'ZERO_RESULTS');
+      res.json({
+        ok,
+        httpStatus: r.status,
+        status: ok
+          ? 'Conectado a Google Maps API correctamente'
+          : json?.error_message || `Error Google Maps (${json?.status || r.status})`,
+      });
+      return;
+    }
 
     if (isOctuvia) {
       if (!effectiveKey) {
@@ -212,9 +254,27 @@ router.post('/:id/test', requireAuth, requirePermission('api.gestionar'), async 
         /facturalo/i.test(conn.provider) ||
         /facturalo/i.test(conn.name) ||
         /facturalo\.pe/i.test(conn.baseUrl);
+      const isGoogleMaps =
+        /google/i.test(conn.provider) ||
+        /google maps/i.test(conn.name) ||
+        /maps\.googleapis\.com/i.test(conn.baseUrl);
 
       let r: Response;
-      if (isOctuvia && conn.apiKey) {
+      if (isGoogleMaps) {
+        if (!conn.apiKey) {
+          status = 'Falta API Key de Google Maps';
+        } else {
+          r = await fetch(
+            `https://maps.googleapis.com/maps/api/geocode/json?address=Lima,Peru&key=${encodeURIComponent(conn.apiKey.trim())}`,
+            { signal: controller.signal },
+          );
+          const json = (await r.json().catch(() => ({}))) as any;
+          const ok = r.ok && (json?.status === 'OK' || json?.status === 'ZERO_RESULTS');
+          status = ok
+            ? 'Conectado a Google Maps API'
+            : json?.error_message || `Error Google Maps (${json?.status || r.status})`;
+        }
+      } else if (isOctuvia && conn.apiKey) {
         const base = conn.baseUrl.replace(/\/+$/, '');
         const token = conn.apiKey.trim();
         r = await fetch(`${base}/accounts?limit=1`, {
