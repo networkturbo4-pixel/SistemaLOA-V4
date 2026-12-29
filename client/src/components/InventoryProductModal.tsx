@@ -18,6 +18,10 @@ import {
   GitBranch,
   Infinity as InfinityIcon,
   ChevronDown,
+  Barcode,
+  ScanLine,
+  PanelRightOpen,
+  PanelRightClose,
 } from 'lucide-react';
 import { useDesign, getModalStyleClass } from '../context/DesignContext';
 import { apiRequest } from '../lib/api';
@@ -87,6 +91,7 @@ export function InventoryProductModal({
   const { design, showToast, getButtonClasses } = useDesign();
   const primaryBtn = getButtonClasses();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const bulkScanRef = useRef<HTMLInputElement>(null);
 
   const [productType, setProductType] = useState<InventoryProductType>('SIMPLE');
   const [name, setName] = useState('');
@@ -98,6 +103,9 @@ export function InventoryProductModal({
   const [code, setCode] = useState('');
   const [skuInfinite, setSkuInfinite] = useState(false);
   const [barcode, setBarcode] = useState('');
+  const [barcodePanelOpen, setBarcodePanelOpen] = useState(false);
+  const [unitBarcodes, setUnitBarcodes] = useState<string[]>([]);
+  const [bulkScanInput, setBulkScanInput] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('0.00');
   const [salePrice, setSalePrice] = useState('0.00');
   const [currency, setCurrency] = useState<'PEN' | 'USD' | 'EUR'>('PEN');
@@ -153,7 +161,19 @@ export function InventoryProductModal({
       setAliasInput('');
       setCode(editingItem.code || generateSku());
       setSkuInfinite(Boolean(editingItem.skuInfinite));
+      const existingBarcodes = Array.isArray(editingItem.bulkConfig?.barcodes)
+        ? editingItem.bulkConfig!.barcodes.filter((b): b is string => typeof b === 'string')
+        : [];
+      const seededBarcodes =
+        existingBarcodes.length > 0
+          ? existingBarcodes
+          : editingItem.barcode
+          ? [editingItem.barcode]
+          : [];
       setBarcode(editingItem.barcode || '');
+      setUnitBarcodes(seededBarcodes);
+      setBarcodePanelOpen(existingBarcodes.length > 1);
+      setBulkScanInput('');
       setPurchasePrice(String(editingItem.purchasePrice ?? 0));
       setSalePrice(String(editingItem.salePrice ?? 0));
       setCurrency(editingItem.currency || 'PEN');
@@ -203,6 +223,9 @@ export function InventoryProductModal({
       setCode(freshSku);
       setSkuInfinite(false);
       setBarcode('');
+      setUnitBarcodes([]);
+      setBarcodePanelOpen(false);
+      setBulkScanInput('');
       setPurchasePrice('0.00');
       setSalePrice('0.00');
       setCurrency('PEN');
@@ -237,7 +260,81 @@ export function InventoryProductModal({
   }, [open, editingItem]);
 
   const eppTotalStock = variants.reduce((acc, v) => acc + (Number(v.qty) || 0), 0);
+  const effectiveUnitCount = Math.max(
+    1,
+    Math.min(500, Math.floor(productType === 'EPP' ? eppTotalStock : Number(stock) || 1)),
+  );
+  const displayUnitBarcodes = Array.from(
+    { length: effectiveUnitCount },
+    (_, i) => unitBarcodes[i] ?? '',
+  );
+  const assignedBarcodesCount = displayUnitBarcodes.filter((b) => b.trim().length > 0).length;
+  const barcodeCounts = displayUnitBarcodes.reduce<Record<string, number>>((acc, raw) => {
+    const k = raw.trim().toLowerCase();
+    if (k) acc[k] = (acc[k] || 0) + 1;
+    return acc;
+  }, {});
   const symbol = CURRENCY_SYMBOLS[currency] || currency;
+
+  const updateUnitBarcode = (index: number, value: string) => {
+    setUnitBarcodes((prev) => {
+      const next = [...prev];
+      while (next.length < effectiveUnitCount) next.push('');
+      next[index] = value;
+      return next;
+    });
+  };
+
+  const applyBulkScanCodes = (rawText: string) => {
+    const tokens = rawText
+      .split(/[\r\n,;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    setUnitBarcodes((prev) => {
+      const next = Array.from({ length: effectiveUnitCount }, (_, i) => prev[i] ?? '');
+      const existing = new Set(next.map((c) => c.trim().toLowerCase()).filter(Boolean));
+      let added = 0;
+      let duplicates = 0;
+      let overflow = 0;
+
+      for (const token of tokens) {
+        const key = token.toLowerCase();
+        if (existing.has(key)) {
+          duplicates++;
+          continue;
+        }
+        const emptyIdx = next.findIndex((c) => !c.trim());
+        if (emptyIdx === -1) {
+          overflow++;
+          continue;
+        }
+        next[emptyIdx] = token;
+        existing.add(key);
+        added++;
+      }
+
+      if (added > 0 && tokens.length > 1) {
+        showToast(`${added} código${added === 1 ? '' : 's'} asignado${added === 1 ? '' : 's'}`, 'success');
+      }
+      if (duplicates > 0) {
+        showToast(
+          `${duplicates} código${duplicates === 1 ? '' : 's'} duplicado${duplicates === 1 ? '' : 's'} omitido${duplicates === 1 ? '' : 's'}`,
+          'warning',
+        );
+      }
+      if (overflow > 0) {
+        showToast(
+          `Stock lleno (${effectiveUnitCount}). Aumenta Stock Inicial para agregar más códigos`,
+          'warning',
+        );
+      }
+      return next;
+    });
+    setBulkScanInput('');
+    bulkScanRef.current?.focus();
+  };
 
   const inputCls =
     'w-full h-10 px-3 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none text-[13px] text-[var(--loa-text)] placeholder:text-[var(--loa-text-muted)] transition-colors';
@@ -317,12 +414,14 @@ export function InventoryProductModal({
     try {
       const effectiveUnit = productType === 'BULK' ? bulkUnit : unit;
       const effectiveStock = productType === 'EPP' ? eppTotalStock : Number(stock) || 0;
+      const savedBarcodes = displayUnitBarcodes.map((b) => b.trim()).filter(Boolean);
+      const primaryBarcode = savedBarcodes[0] || barcode.trim();
 
       const payload = {
         productType,
         code: code.trim().toUpperCase(),
         skuInfinite,
-        barcode: barcode.trim(),
+        barcode: primaryBarcode,
         name: name.trim(),
         aliases,
         category,
@@ -341,8 +440,8 @@ export function InventoryProductModal({
         description: description.trim(),
         bulkConfig:
           productType === 'BULK'
-            ? { unitSku: bulkUnitSku.trim(), allowDecimals }
-            : {},
+            ? { unitSku: bulkUnitSku.trim(), allowDecimals, barcodes: savedBarcodes }
+            : { barcodes: savedBarcodes },
         variants:
           productType === 'EPP'
             ? variants.map((v) => ({
@@ -442,7 +541,9 @@ export function InventoryProductModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.14 } }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className={`w-full max-w-[1180px] h-[90vh] max-h-[90vh] flex flex-col overflow-hidden ${getModalStyleClass(design.modalStyle)}`}
+            className={`w-full ${
+              barcodePanelOpen ? 'max-w-[1440px]' : 'max-w-[1160px]'
+            } h-[90vh] max-h-[90vh] flex flex-col overflow-hidden transition-[max-width] duration-200 ${getModalStyleClass(design.modalStyle)}`}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header fijo */}
@@ -465,9 +566,15 @@ export function InventoryProductModal({
               </button>
             </div>
 
-            {/* Cuerpo scrollable de 2 columnas */}
+            {/* Cuerpo scrollable de 2 o 3 columnas */}
             <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
-              <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6 items-start">
+              <div
+                className={`grid grid-cols-1 gap-5 items-start ${
+                  barcodePanelOpen
+                    ? 'lg:grid-cols-[1fr_290px_330px]'
+                    : 'lg:grid-cols-[1fr_310px]'
+                }`}
+              >
                 {/* Columna Izquierda */}
                 <div className="space-y-4 min-w-0">
                   {/* Cards: Tipo de Producto */}
@@ -624,8 +731,8 @@ export function InventoryProductModal({
                     </AnimatePresence>
                   </div>
 
-                  {/* SKU Principal, Código Barras, Costo Base, Precio Venta */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {/* SKU Principal, Costo Base, Precio Venta */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <div className="flex items-center justify-between mb-1.5 gap-1">
                         <label className="text-[12px] font-semibold text-[var(--loa-text)] truncate">
@@ -660,16 +767,6 @@ export function InventoryProductModal({
                           <RefreshCw size={13} />
                         </button>
                       </div>
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Código Barras</label>
-                      <input
-                        value={barcode}
-                        onChange={(e) => setBarcode(e.target.value)}
-                        placeholder="Opcional / Serial"
-                        className={inputCls}
-                      />
                     </div>
 
                     <div>
@@ -1134,12 +1231,38 @@ export function InventoryProductModal({
                 <div className="space-y-4 min-w-0">
                   <div>
                     <label className={labelCls}>Ubicación en Almacén</label>
-                    <input
-                      value={location}
-                      onChange={(e) => setLocation(e.target.value)}
-                      placeholder="Ej: Estante A-02 / Nivel 3"
-                      className={inputCls}
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="Ej: Estante A-02 / Nivel 3"
+                        className={`${inputCls} flex-1 min-w-0`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setBarcodePanelOpen((v) => !v)}
+                        title={
+                          barcodePanelOpen
+                            ? 'Ocultar columna de códigos de barras'
+                            : 'Mostrar columna de códigos de barras y escaneo masivo'
+                        }
+                        className={`shrink-0 h-10 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-[12px] font-semibold cursor-pointer transition-colors ${
+                          barcodePanelOpen
+                            ? 'border-[var(--loa-accent)] bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
+                            : 'border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[var(--loa-text-secondary)]'
+                        }`}
+                      >
+                        <Barcode size={15} />
+                        <span className="tabular-nums">
+                          {assignedBarcodesCount}/{effectiveUnitCount}
+                        </span>
+                        {barcodePanelOpen ? (
+                          <PanelRightClose size={14} />
+                        ) : (
+                          <PanelRightOpen size={14} />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Fotos del Producto */}
@@ -1312,6 +1435,147 @@ export function InventoryProductModal({
                     </label>
                   </div>
                 </div>
+
+                {/* Columna Extra Colapsable: Códigos de Barras & Escaneo Masivo */}
+                {barcodePanelOpen && (
+                  <div className="rounded-2xl border border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/25 flex flex-col overflow-hidden min-w-0 lg:sticky lg:top-0 lg:max-h-[calc(90vh-175px)]">
+                    <div className="px-3.5 py-3 border-b border-[var(--loa-border)] bg-[var(--loa-surface)] flex items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-lg bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)] flex items-center justify-center shrink-0">
+                          <Barcode size={15} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[12.5px] font-semibold text-[var(--loa-text)] truncate">
+                            Códigos de Barras
+                          </p>
+                          <p className="text-[10.5px] text-[var(--loa-text-muted)] tabular-nums">
+                            {assignedBarcodesCount} de {effectiveUnitCount} asignados
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBarcodePanelOpen(false)}
+                        className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:bg-[var(--loa-surface-hover)] cursor-pointer shrink-0"
+                        aria-label="Colapsar panel de códigos"
+                      >
+                        <PanelRightClose size={15} />
+                      </button>
+                    </div>
+
+                    {/* Escaneo masivo */}
+                    <div className="p-3 border-b border-[var(--loa-border)] bg-[var(--loa-surface)]/70 space-y-2 shrink-0">
+                      <label className="text-[11px] font-semibold text-[var(--loa-text-secondary)] flex items-center gap-1.5">
+                        <ScanLine size={13} className="text-[var(--loa-accent)]" />
+                        Escaneo masivo (Enter o pegar lista)
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          ref={bulkScanRef}
+                          value={bulkScanInput}
+                          onChange={(e) => setBulkScanInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              applyBulkScanCodes(bulkScanInput);
+                            }
+                          }}
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData.getData('text');
+                            if (/[\r\n,;]/.test(pasted)) {
+                              e.preventDefault();
+                              applyBulkScanCodes(pasted);
+                            }
+                          }}
+                          placeholder="Escanea aquí..."
+                          className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-[var(--loa-surface)] border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none font-mono text-[12px] text-[var(--loa-text)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => applyBulkScanCodes(bulkScanInput)}
+                          disabled={!bulkScanInput.trim()}
+                          className="shrink-0 h-9 px-2.5 rounded-lg bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] text-[11.5px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Agregar
+                        </button>
+                      </div>
+                      {/* Barra de progreso */}
+                      <div className="h-1.5 w-full rounded-full bg-[var(--loa-border)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--loa-accent)] transition-all duration-200"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round((assignedBarcodesCount / effectiveUnitCount) * 100),
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Lista de unidades */}
+                    <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5 min-h-[180px]">
+                      {displayUnitBarcodes.map((val, idx) => {
+                        const trimmed = val.trim();
+                        const isDuplicate =
+                          trimmed.length > 0 && (barcodeCounts[trimmed.toLowerCase()] || 0) > 1;
+                        return (
+                          <div
+                            key={idx}
+                            className={`flex items-center gap-1.5 p-1.5 rounded-xl border transition-colors ${
+                              isDuplicate
+                                ? 'border-rose-400 bg-rose-50/60 dark:bg-rose-950/25'
+                                : trimmed
+                                ? 'border-emerald-300/80 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/15'
+                                : 'border-[var(--loa-border)] bg-[var(--loa-surface)]'
+                            }`}
+                          >
+                            <span className="w-7 text-center text-[10.5px] font-mono font-semibold text-[var(--loa-text-muted)] shrink-0 tabular-nums">
+                              #{idx + 1}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <input
+                                value={val}
+                                onChange={(e) => updateUnitBarcode(idx, e.target.value)}
+                                placeholder={
+                                  skuInfinite
+                                    ? `${code || 'SKU'}-${String(idx + 1).padStart(3, '0')}`
+                                    : 'Sin código / serial'
+                                }
+                                className="w-full h-7 px-2 rounded-lg bg-transparent outline-none font-mono text-[11.5px] text-[var(--loa-text)] placeholder:text-[var(--loa-text-muted)]/70"
+                              />
+                            </div>
+                            {trimmed ? (
+                              <button
+                                type="button"
+                                onClick={() => updateUnitBarcode(idx, '')}
+                                title="Limpiar código"
+                                className="p-1 rounded-md text-[var(--loa-text-muted)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                              >
+                                <X size={12} />
+                              </button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {assignedBarcodesCount > 0 && (
+                      <div className="px-3 py-2 border-t border-[var(--loa-border)] bg-[var(--loa-surface)] flex items-center justify-between shrink-0">
+                        <span className="text-[11px] text-[var(--loa-text-muted)]">
+                          1.er código se guarda como principal
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setUnitBarcodes([])}
+                          className="text-[11px] font-semibold text-rose-500 hover:underline cursor-pointer"
+                        >
+                          Limpiar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

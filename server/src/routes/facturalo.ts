@@ -57,12 +57,12 @@ router.get(
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
 
-      // Facturalo.pe API v3 acepta el token en Authorization (si el usuario no puso Bearer, probar directo primero)
-      const token = conn.apiKey.trim();
+      // Facturalo.pe API v3 exige el token directo en Authorization (sin el prefijo "Bearer")
+      const token = conn.apiKey.trim().replace(/^Bearer\s+/i, '');
       const response = await fetch(endpoint, {
         method: 'GET',
         headers: {
-          Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}`,
+          Authorization: token,
           Accept: 'application/json',
         },
         signal: controller.signal,
