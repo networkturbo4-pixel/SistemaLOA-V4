@@ -15,8 +15,84 @@ import {
   getSmartOltUnconfigured,
   testSmartOltConnection,
 } from '../lib/smartolt.js';
+import {
+  emitNetworkEvent,
+  getRecentNetworkEvents,
+  subscribeNetworkStream,
+} from '../lib/networkEvents.js';
 
 const router = Router();
+
+// Stream SSE en tiempo real para eventos de Red (SmartOLT / MikroTik)
+router.get(
+  '/stream',
+  requireAuth,
+  requirePermission('red.ver', 'red.gestionar', 'api.gestionar'),
+  (req: AuthRequest, res) => {
+    subscribeNetworkStream(req.user!.tenantId, req, res);
+  },
+);
+
+router.get(
+  '/events',
+  requireAuth,
+  requirePermission('red.ver', 'red.gestionar', 'api.gestionar'),
+  (req: AuthRequest, res) => {
+    res.json({ events: getRecentNetworkEvents(req.user!.tenantId) });
+  },
+);
+
+// Webhook público de SmartOLT (eventos ONU / PON en tiempo real)
+router.post('/smartolt/webhook/:tenantSlug', async (req, res) => {
+  const slug = String(req.params.tenantSlug || '').trim();
+  const tenant = await prisma.tenant.findFirst({ where: { slug }, select: { id: true, name: true } });
+  if (!tenant) {
+    res.status(404).json({ error: 'Tenant no encontrado.' });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, any>;
+  const rawType = String(body.event || body.type || body.action || 'smartolt.event');
+  const low = rawType.toLowerCase();
+  const severity: 'info' | 'warning' | 'danger' | 'success' =
+    low.includes('outage') || low.includes('los') || low.includes('offline') || low.includes('down')
+      ? 'danger'
+      : low.includes('signal') || low.includes('power') || low.includes('warning')
+      ? 'warning'
+      : low.includes('online') || low.includes('authorized') || low.includes('ended')
+      ? 'success'
+      : 'info';
+
+  const title =
+    body.title ||
+    (low.includes('outage')
+      ? 'Corte / Evento PON en SmartOLT'
+      : low.includes('onu')
+      ? `Evento ONU: ${rawType}`
+      : `SmartOLT: ${rawType}`);
+
+  const details = [
+    body.onu_name || body.name || body.sn || body.unique_external_id,
+    body.status || body.new_status,
+    body.olt_name || body.olt,
+    body.board && body.port ? `PON ${body.board}/${body.port}` : '',
+    body.signal_1310 || body.rx_power,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const saved = emitNetworkEvent({
+    tenantId: tenant.id,
+    source: 'smartolt',
+    type: rawType,
+    title: String(title),
+    details: details || JSON.stringify(body).slice(0, 160),
+    severity,
+    payload: body,
+  });
+
+  res.json({ ok: true, id: saved.id });
+});
 
 const ALLOWED_MIKROTIK_COMMANDS = new Set([
   '/system/resource/print',
