@@ -17,8 +17,12 @@ import {
   Terminal,
   Power,
   PowerOff,
+  Copy,
+  Check,
+  Radio,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
+import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import type { NavPage } from '../types';
 import { MikroTikScriptModal } from '../components/MikroTikScriptModal';
@@ -84,15 +88,29 @@ interface SmartOltUnconf {
 
 type NetTab = 'mikrotik' | 'olt';
 type MkQuery = '/ppp/active/print' | '/ppp/secret/print' | '/interface/print' | '/ip/address/print';
-type OltView = 'olts' | 'onus' | 'unconfigured';
+type OltView = 'olts' | 'onus' | 'unconfigured' | 'events';
+
+interface LiveNetEvent {
+  id: string;
+  source: 'smartolt' | 'mikrotik';
+  type: string;
+  title: string;
+  details: string;
+  severity: 'info' | 'warning' | 'danger' | 'success';
+  at: string;
+}
 
 export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => void }) {
   const { showToast, confirmAction, getButtonClasses } = useDesign();
+  const { user } = useAuth();
   const primaryBtn = getButtonClasses();
 
   const [tab, setTab] = useState<NetTab>('mikrotik');
   const [scriptModalOpen, setScriptModalOpen] = useState(false);
   const [pppoeActionUser, setPppoeActionUser] = useState<string | null>(null);
+  const [liveEvents, setLiveEvents] = useState<LiveNetEvent[]>([]);
+  const [sseOnline, setSseOnline] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mikrotiks, setMikrotiks] = useState<NetworkDevice[]>([]);
   const [smartolts, setSmartolts] = useState<NetworkDevice[]>([]);
@@ -134,7 +152,43 @@ export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => vo
 
   useEffect(() => {
     loadDevices();
+    apiRequest<{ events: LiveNetEvent[] }>('/network/events')
+      .then((res) => setLiveEvents(Array.isArray(res.events) ? res.events : []))
+      .catch(() => {});
+
+    const es = new EventSource('/api/network/stream', { withCredentials: true });
+    const onConn = () => setSseOnline(true);
+    const onEvt = (e: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(e.data) as LiveNetEvent;
+        setLiveEvents((prev) => [parsed, ...prev].slice(0, 50));
+      } catch {
+        // ignore
+      }
+    };
+    es.addEventListener('connected', onConn);
+    es.addEventListener('network-event', onEvt as EventListener);
+    es.onerror = () => setSseOnline(false);
+    return () => {
+      es.removeEventListener('connected', onConn);
+      es.removeEventListener('network-event', onEvt as EventListener);
+      es.close();
+      setSseOnline(false);
+    };
   }, [loadDevices]);
+
+  const webhookUrl = `${window.location.origin}/api/network/smartolt/webhook/${user?.tenant?.slug || 'default'}`;
+
+  const handleCopyWebhook = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiedWebhook(true);
+      showToast('URL de Webhook SmartOLT copiada', 'success');
+      setTimeout(() => setCopiedWebhook(false), 1800);
+    } catch {
+      showToast('No se pudo copiar la URL', 'error');
+    }
+  };
 
   const handleTestMikroTik = async (id: string) => {
     setTestingMk(true);
@@ -561,15 +615,16 @@ export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => vo
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: 'olts', label: 'OLTs' },
-                  { id: 'onus', label: 'ONUs' },
-                  { id: 'unconfigured', label: 'Sin autorizar' },
-                ] as const
-              ).map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => loadOltData(selectedOltId, v.id)}
+                { id: 'olts', label: 'OLTs' },
+                { id: 'onus', label: 'ONUs' },
+                { id: 'unconfigured', label: 'Sin autorizar' },
+                { id: 'events', label: `En vivo (${liveEvents.length})` },
+              ] as const
+            ).map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => (v.id === 'events' ? setOltView('events') : loadOltData(selectedOltId, v.id))}
                   className={`px-3.5 h-9 rounded-xl text-[12.5px] font-medium border cursor-pointer ${
                     oltView === v.id
                       ? 'bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] border-transparent'
@@ -693,6 +748,56 @@ export function NetworkPage({ onNavigate }: { onNavigate?: (page: NavPage) => vo
                   </table>
                 </div>
               )
+            ) : oltView === 'events' ? (
+              <div className="divide-y divide-[var(--loa-border)]">
+                <div className="p-4 bg-[var(--loa-surface-muted)]/35 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-[12px] font-semibold flex items-center gap-1.5">
+                      <Radio size={13} className={sseOnline ? 'text-emerald-500 animate-pulse' : 'text-slate-400'} />
+                      Webhook en tiempo real para SmartOLT (SSE {sseOnline ? 'conectado' : 'reconectando'})
+                    </p>
+                    <p className="text-[11px] font-mono text-[var(--loa-text-muted)] truncate">{webhookUrl}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyWebhook}
+                    className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-[var(--loa-border)] bg-[var(--loa-surface)] text-[11.5px] font-semibold cursor-pointer shrink-0"
+                  >
+                    {copiedWebhook ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                    {copiedWebhook ? 'Copiado' : 'Copiar Webhook'}
+                  </button>
+                </div>
+                {liveEvents.length === 0 ? (
+                  <div className="py-12 px-4 text-center text-[13px] text-[var(--loa-text-muted)]">
+                    Pega la URL del Webhook en SmartOLT → API Key → Edit para ver caídas PON y cambios de ONUs en vivo.
+                  </div>
+                ) : (
+                  liveEvents.map((ev) => (
+                    <div key={ev.id} className="px-4 py-3 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              ev.severity === 'danger'
+                                ? 'bg-rose-500'
+                                : ev.severity === 'warning'
+                                ? 'bg-amber-500'
+                                : ev.severity === 'success'
+                                ? 'bg-emerald-500'
+                                : 'bg-blue-500'
+                            }`}
+                          />
+                          <p className="text-[13px] font-semibold truncate">{ev.title}</p>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--loa-text-muted)] truncate mt-0.5">{ev.details}</p>
+                      </div>
+                      <span className="text-[11px] font-mono text-[var(--loa-text-muted)] shrink-0">
+                        {new Date(ev.at).toLocaleTimeString('es-PE')}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
             ) : unconfList.length === 0 ? (
               <div className="py-12 text-center text-[13px] text-[var(--loa-text-muted)]">
                 No hay ONUs sin autorizar pendientes.
