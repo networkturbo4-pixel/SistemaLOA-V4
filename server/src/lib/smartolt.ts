@@ -1,8 +1,8 @@
 import https from 'node:https';
 import http from 'node:http';
 
-const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 4, timeout: 30000 });
-const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 4, timeout: 30000 });
+const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 3, timeout: 45000 });
+const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 3, timeout: 45000 });
 
 export interface SmartOltOltItem {
   id: string;
@@ -64,10 +64,12 @@ function smartOltRequest(
         port: fullUrl.port || (isHttps ? 443 : 80),
         path: `${fullUrl.pathname}${fullUrl.search}`,
         method: 'GET',
+        family: 4,
         agent: isHttps ? httpsAgent : httpAgent,
         headers: {
           'X-Token': apiKey.trim(),
           Accept: 'application/json',
+          'User-Agent': 'SISTEMA-LOA-V4/1.0',
         },
         timeout: timeoutMs,
       },
@@ -122,7 +124,7 @@ function classifySignal(rxRaw?: string): { quality: 'optimal' | 'warning' | 'cri
 }
 
 export async function testSmartOltConnection(baseUrl: string, apiKey: string) {
-  const data = await smartOltRequest(baseUrl, apiKey, '/system/get_olts', 12000);
+  const data = await smartOltRequest(baseUrl, apiKey, '/system/get_olts', 20000);
   const olts: SmartOltOltItem[] = Array.isArray(data?.response) ? data.response : [];
   return {
     ok: true,
