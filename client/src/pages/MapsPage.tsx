@@ -185,6 +185,7 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
 
   const [loading, setLoading] = useState(true);
   const [noKey, setNoKey] = useState(false);
+  const [apiKey, setApiKey] = useState('');
   const [mapReady, setMapReady] = useState(false);
 
   const [data, setData] = useState<MapsDataResponse | null>(null);
@@ -225,7 +226,7 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
     }
   }, [showToast]);
 
-  // Load Google Maps & data
+  // 1. Fetch API key & map data
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -234,22 +235,33 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
       apiRequest<{ apiKey: string }>('/connections/google-maps-key').catch(() => ({ apiKey: '' })),
       apiRequest<MapsDataResponse>('/maps/data').catch(() => null),
     ])
-      .then(async ([keyRes, mapRes]) => {
+      .then(([keyRes, mapRes]) => {
         if (cancelled) return;
         if (mapRes) setData(mapRes);
+        const key = keyRes.apiKey?.trim() || '';
+        setApiKey(key);
+        setNoKey(!key);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
 
-        const apiKey = keyRes.apiKey?.trim() || '';
-        if (!apiKey) {
-          setNoKey(true);
-          setLoading(false);
-          return;
-        }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-        const gmaps = await loadGoogleMaps(apiKey);
+  // 2. Mount Google Maps once the container div is actually rendered
+  useEffect(() => {
+    if (loading || noKey || !apiKey || !mapDivRef.current) return;
+    let cancelled = false;
+
+    loadGoogleMaps(apiKey)
+      .then((gmaps) => {
         if (cancelled || !mapDivRef.current) return;
 
-        const firstClient = mapRes?.clients?.[0];
-        const firstNode = mapRes?.nodes?.[0];
+        const firstClient = data?.clients?.[0];
+        const firstNode = data?.nodes?.[0];
         const center = firstNode
           ? { lat: firstNode.lat, lng: firstNode.lng }
           : firstClient
@@ -297,22 +309,19 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
         }
 
         mapRef.current = map;
-        setNoKey(false);
         setMapReady(true);
       })
       .catch((err) => {
         if (!cancelled) {
           showToast(err instanceof Error ? err.message : 'No se pudo cargar Google Maps', 'error');
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [showToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, noKey, apiKey]);
 
   // Switch map view type / 3D tilt
   useEffect(() => {
