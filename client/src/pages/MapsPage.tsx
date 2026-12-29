@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Map as MapIcon,
   MapPin,
@@ -11,14 +12,25 @@ import {
   Crosshair,
   Search,
   Trash2,
-  Users,
   Check,
   X,
   Loader2,
   Settings,
-  RefreshCw,
+  Plus,
+  ArrowLeft,
+  Undo2,
+  BookOpen,
+  Radio,
+  Server,
+  Box,
+  Cpu,
+  Wifi,
+  HardDrive,
+  GitBranch,
+  Home,
+  Sparkles,
 } from 'lucide-react';
-import { useDesign } from '../context/DesignContext';
+import { useDesign, getModalStyleClass } from '../context/DesignContext';
 import { apiRequest } from '../lib/api';
 import type { NavPage } from '../types';
 import { CustomSelect } from '../components/CustomSelect';
@@ -31,11 +43,23 @@ declare global {
 
 type ToolMode = 'select' | 'node' | 'line' | 'area' | 'ruler';
 type MapViewType = 'roadmap' | 'hybrid' | 'terrain' | '3d';
+type NodeType = 'tower' | 'olt' | 'nap' | 'switch' | 'antenna' | 'mikrotik' | 'pole' | 'customer' | 'custom';
+type LineType = 'trunk' | 'distribution' | 'drop' | 'wireless_ptp' | 'copper';
+type AreaStatus = 'active' | 'expansion' | 'planned';
+
+interface NapSlot {
+  port: number;
+  name: string;
+  address: string;
+  phone: string;
+  startDate: string;
+  status?: 'active' | 'empty' | 'suspended';
+}
 
 interface MapNode {
   id: string;
   name: string;
-  type: 'olt' | 'nap' | 'mikrotik' | 'tower' | 'switch' | 'antenna' | 'pole' | 'customer' | 'custom';
+  type: NodeType;
   color: string;
   lat: number;
   lng: number;
@@ -43,16 +67,20 @@ interface MapNode {
   capacity?: string;
   status: 'active' | 'maintenance' | 'offline';
   notes?: string;
+  napThreads?: number;
+  napSlots?: NapSlot[];
+  photoUrl?: string;
 }
 
 interface MapLine {
   id: string;
   name: string;
-  type: 'trunk' | 'distribution' | 'drop' | 'wireless_ptp' | 'copper';
+  type: LineType;
   coordinates: { lat: number; lng: number }[];
   color: string;
   width: number;
   distanceMeters: number;
+  cores?: number;
   notes?: string;
 }
 
@@ -64,66 +92,69 @@ interface MapArea {
   strokeColor: string;
   fillOpacity: number;
   surfaceAreaKm2: number;
-  status: 'active' | 'expansion' | 'planned';
+  targetCustomers?: number;
+  status: AreaStatus;
   notes?: string;
+}
+
+interface MapProjectSummary {
+  id: string;
+  name: string;
+  district: string;
+  description: string;
+  color: string;
+  totalNodes: number;
+  totalLines: number;
+  totalAreas: number;
+  totalDistanceKm: number;
+  totalAreaKm2: number;
+  updatedAt: string;
 }
 
 interface GpsClient {
   id: string;
   name: string;
-  docNumber: string;
   address: string;
   district: string;
   status: string;
-  phone: string;
   lat: number;
   lng: number;
   coords: string;
   napBox: string;
   port: string;
   powerDbm: string;
-  actCode: string;
 }
 
 interface MapsDataResponse {
+  activeMapId: string;
+  project: { id: string; name: string; district: string; description: string; color: string };
+  projects: MapProjectSummary[];
   nodes: MapNode[];
   lines: MapLine[];
   areas: MapArea[];
   clients: GpsClient[];
-  stats: {
-    totalNodes: number;
-    totalLines: number;
-    totalAreas: number;
-    totalDistanceKm: number;
-    totalAreaKm2: number;
-    clientsWithGps: number;
-  };
 }
 
-const NODE_COLORS: Record<MapNode['type'], { label: string; color: string }> = {
-  olt: { label: 'OLT', color: '#7C3AED' },
-  nap: { label: 'Caja NAP', color: '#F08106' },
-  mikrotik: { label: 'MikroTik', color: '#0284C7' },
-  tower: { label: 'Torre', color: '#DC2626' },
-  switch: { label: 'Switch', color: '#0D9488' },
-  antenna: { label: 'Antena', color: '#EA580C' },
-  pole: { label: 'Poste', color: '#64748B' },
-  customer: { label: 'Cliente', color: '#10B981' },
-  custom: { label: 'Otro', color: '#2563EB' },
-};
+const PALETTE = ['#2563EB', '#10B981', '#7C3AED', '#F08106', '#06B6D4', '#DC2626', '#D97706', '#EC4899', '#475569'];
 
-const LINE_TYPES: Record<MapLine['type'], { label: string; color: string; width: number }> = {
+const NODE_TYPE_CARDS: { id: NodeType; label: string; color: string; icon: typeof MapPin }[] = [
+  { id: 'tower', label: 'Torre Telecom', color: '#DC2626', icon: Radio },
+  { id: 'olt', label: 'OLT Central', color: '#7C3AED', icon: Server },
+  { id: 'nap', label: 'Caja NAP / Manga', color: '#2563EB', icon: Box },
+  { id: 'switch', label: 'Switch / Distribución', color: '#0D9488', icon: Cpu },
+  { id: 'antenna', label: 'Antena AP / Wireless', color: '#F08106', icon: Wifi },
+  { id: 'mikrotik', label: 'Datacenter / MikroTik', color: '#0284C7', icon: HardDrive },
+  { id: 'pole', label: 'Poste / Cruce', color: '#475569', icon: GitBranch },
+  { id: 'customer', label: 'Cliente Abonado', color: '#10B981', icon: Home },
+  { id: 'custom', label: 'Personalizado', color: '#EC4899', icon: Sparkles },
+];
+
+const LINE_TYPES: Record<LineType, { label: string; color: string; width: number }> = {
   trunk: { label: 'Fibra Troncal', color: '#DC2626', width: 4 },
-  distribution: { label: 'Distribución', color: '#2563EB', width: 3 },
+  distribution: { label: 'Distribución', color: '#F08106', width: 3 },
   drop: { label: 'Drop Cliente', color: '#10B981', width: 2 },
   wireless_ptp: { label: 'Enlace PTP', color: '#7C3AED', width: 2 },
-  copper: { label: 'Cobre / UTP', color: '#F59E0B', width: 2 },
-};
-
-const AREA_COLORS: Record<MapArea['status'], { label: string; fill: string; stroke: string }> = {
-  active: { label: 'Activa', fill: '#10B981', stroke: '#059669' },
-  expansion: { label: 'Expansión', fill: '#F59E0B', stroke: '#D97706' },
-  planned: { label: 'Planificada', fill: '#3B82F6', stroke: '#2563EB' },
+  copper: { label: 'Cobre / UTP', color: '#2563EB', width: 2 },
 };
 
 const DEFAULT_CENTER = { lat: -12.046374, lng: -77.042793 };
@@ -157,12 +188,10 @@ function loadGoogleMaps(apiKey: string): Promise<any> {
 
 function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const toRad = (d: number) => (d * Math.PI) / 180;
   const dLat = toRad(b.lat - a.lat);
   const dLng = toRad(b.lng - a.lng);
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
@@ -172,37 +201,90 @@ function calcPathMeters(pts: { lat: number; lng: number }[]): number {
   return total;
 }
 
+function makeEmptyNapSlots(count: 8 | 16): NapSlot[] {
+  return Array.from({ length: count }, (_, i) => ({
+    port: i + 1,
+    name: '',
+    address: '',
+    phone: '',
+    startDate: '',
+    status: 'empty',
+  }));
+}
+
 export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void }) {
-  const { showToast, confirmAction, getButtonClasses } = useDesign();
+  const { design, showToast, confirmAction, getButtonClasses } = useDesign();
   const primaryBtn = getButtonClasses();
 
   const mapDivRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const mapRef = useRef<any>(null);
+  const elevationRef = useRef<any>(null);
   const overlaysRef = useRef<any[]>([]);
   const draftOverlayRef = useRef<any>(null);
-  const infoWinRef = useRef<any>(null);
 
+  const [mode, setMode] = useState<'gallery' | 'editor'>('gallery');
   const [loading, setLoading] = useState(true);
-  const [noKey, setNoKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
+  const [noKey, setNoKey] = useState(false);
   const [mapReady, setMapReady] = useState(false);
 
   const [data, setData] = useState<MapsDataResponse | null>(null);
+  const [activeMapId, setActiveMapId] = useState<string>('');
+
+  // Create project modal
+  const [createProjOpen, setCreateProjOpen] = useState(false);
+  const [projName, setProjName] = useState('');
+  const [projDistrict, setProjDistrict] = useState('');
+  const [projDesc, setProjDesc] = useState('');
+  const [projColor, setProjColor] = useState('#2563EB');
+
+  // Editor states
   const [tool, setTool] = useState<ToolMode>('select');
   const [viewType, setViewType] = useState<MapViewType>('hybrid');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [elevationM, setElevationM] = useState<number | null>(null);
+
   const [showClients, setShowClients] = useState(true);
   const [showNodes, setShowNodes] = useState(true);
   const [showLines, setShowLines] = useState(true);
   const [showAreas, setShowAreas] = useState(true);
 
-  // Draft drawing state
   const [draftPoints, setDraftPoints] = useState<{ lat: number; lng: number }[]>([]);
-  const [nodeType, setNodeType] = useState<MapNode['type']>('nap');
-  const [lineType, setLineType] = useState<MapLine['type']>('distribution');
-  const [areaStatus, setAreaStatus] = useState<MapArea['status']>('active');
-  const [draftName, setDraftName] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Node Modal (Image 2)
+  const [nodeModalOpen, setNodeModalOpen] = useState(false);
+  const [nodeName, setNodeName] = useState('');
+  const [nodeType, setNodeType] = useState<NodeType>('nap');
+  const [nodeColor, setNodeColor] = useState('#2563EB');
+  const [nodeLat, setNodeLat] = useState('');
+  const [nodeLng, setNodeLng] = useState('');
+  const [nodeCapacity, setNodeCapacity] = useState('');
+  const [nodeAddress, setNodeAddress] = useState('');
+  const [nodePhotoUrl, setNodePhotoUrl] = useState('');
+  const [nodeNotes, setNodeNotes] = useState('');
+  const [napThreads, setNapThreads] = useState<8 | 16>(8);
+  const [napSlots, setNapSlots] = useState<NapSlot[]>(() => makeEmptyNapSlots(8));
+
+  // Line Modal (Image 3)
+  const [lineModalOpen, setLineModalOpen] = useState(false);
+  const [lineName, setLineName] = useState('');
+  const [lineType, setLineType] = useState<LineType>('distribution');
+  const [lineColor, setLineColor] = useState('#F08106');
+  const [lineCores, setLineCores] = useState('12');
+  const [lineNotes, setLineNotes] = useState('');
+
+  // Area Modal (Image 4)
+  const [areaModalOpen, setAreaModalOpen] = useState(false);
+  const [areaName, setAreaName] = useState('');
+  const [areaColor, setAreaColor] = useState('#2563EB');
+  const [areaOpacity, setAreaOpacity] = useState('0.2');
+  const [areaTarget, setAreaTarget] = useState('250');
+  const [areaStatus, setAreaStatus] = useState<AreaStatus>('active');
+  const [areaNotes, setAreaNotes] = useState('');
 
   const [selected, setSelected] = useState<
     | { kind: 'node'; item: MapNode }
@@ -213,31 +295,32 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
   >(null);
 
   const toolRef = useRef<ToolMode>(tool);
-  const nodeTypeRef = useRef<MapNode['type']>(nodeType);
   toolRef.current = tool;
-  nodeTypeRef.current = nodeType;
 
-  const loadMapData = useCallback(async () => {
+  const loadMapData = useCallback(async (mapId?: string) => {
     try {
-      const res = await apiRequest<MapsDataResponse>('/maps/data');
+      const qs = mapId ? `?mapId=${encodeURIComponent(mapId)}` : '';
+      const res = await apiRequest<MapsDataResponse>(`/maps/data${qs}`);
       setData(res);
+      setActiveMapId(res.activeMapId);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error cargando datos del mapa', 'error');
+      showToast(err instanceof Error ? err.message : 'Error cargando mapas', 'error');
     }
   }, [showToast]);
 
-  // 1. Fetch API key & map data
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-
     Promise.all([
       apiRequest<{ apiKey: string }>('/connections/google-maps-key').catch(() => ({ apiKey: '' })),
       apiRequest<MapsDataResponse>('/maps/data').catch(() => null),
     ])
       .then(([keyRes, mapRes]) => {
         if (cancelled) return;
-        if (mapRes) setData(mapRes);
+        if (mapRes) {
+          setData(mapRes);
+          setActiveMapId(mapRes.activeMapId);
+        }
         const key = keyRes.apiKey?.trim() || '';
         setApiKey(key);
         setNoKey(!key);
@@ -245,23 +328,23 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // 2. Mount Google Maps once the container div is actually rendered
+  // Mount Google Maps when entering editor mode
   useEffect(() => {
-    if (loading || noKey || !apiKey || !mapDivRef.current) return;
+    if (mode !== 'editor' || noKey || !apiKey || !mapDivRef.current) return;
     let cancelled = false;
+    setMapReady(false);
 
     loadGoogleMaps(apiKey)
       .then((gmaps) => {
         if (cancelled || !mapDivRef.current) return;
 
-        const firstClient = data?.clients?.[0];
         const firstNode = data?.nodes?.[0];
+        const firstClient = data?.clients?.[0];
         const center = firstNode
           ? { lat: firstNode.lat, lng: firstNode.lng }
           : firstClient
@@ -274,39 +357,37 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
           mapTypeId: 'hybrid',
           mapTypeControl: false,
           streetViewControl: false,
-          fullscreenControl: true,
+          fullscreenControl: false,
           tilt: 0,
         });
 
-        infoWinRef.current = new gmaps.InfoWindow();
+        elevationRef.current = new gmaps.ElevationService();
 
         map.addListener('click', (e: any) => {
           if (!e.latLng) return;
           const pt = { lat: e.latLng.lat(), lng: e.latLng.lng() };
-          const currentTool = toolRef.current;
+          const cur = toolRef.current;
 
-          if (currentTool === 'node') {
-            setDraftPoints([pt]);
-            setDraftName('');
-          } else if (currentTool === 'line' || currentTool === 'area' || currentTool === 'ruler') {
+          elevationRef.current?.getElevationForLocations({ locations: [pt] }, (res: any[], st: string) => {
+            if (st === 'OK' && res?.[0]) setElevationM(Math.round(res[0].elevation));
+          });
+
+          if (cur === 'node') {
+            setNodeLat(pt.lat.toFixed(6));
+            setNodeLng(pt.lng.toFixed(6));
+            setNodeName('');
+            setNodeCapacity('');
+            setNodeAddress('');
+            setNodePhotoUrl('');
+            setNodeNotes('');
+            setNapSlots(makeEmptyNapSlots(napThreads));
+            setNodeModalOpen(true);
+          } else if (cur === 'line' || cur === 'area' || cur === 'ruler') {
             setDraftPoints((prev) => [...prev, pt]);
           } else {
             setSelected(null);
           }
         });
-
-        if (searchRef.current && gmaps.places?.Autocomplete) {
-          const ac = new gmaps.places.Autocomplete(searchRef.current, {
-            componentRestrictions: { country: 'pe' },
-            fields: ['geometry', 'formatted_address'],
-          });
-          ac.addListener('place_changed', () => {
-            const loc = ac.getPlace()?.geometry?.location;
-            if (!loc) return;
-            map.panTo({ lat: loc.lat(), lng: loc.lng() });
-            map.setZoom(18);
-          });
-        }
 
         mapRef.current = map;
         setMapReady(true);
@@ -319,11 +400,31 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
 
     return () => {
       cancelled = true;
+      mapRef.current = null;
+      setMapReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, noKey, apiKey]);
+  }, [mode, apiKey, noKey, activeMapId]);
 
-  // Switch map view type / 3D tilt
+  // Attach Places autocomplete when search bar opens
+  useEffect(() => {
+    if (!searchOpen || !searchRef.current || !mapRef.current || !window.google?.maps?.places) return;
+    const ac = new window.google.maps.places.Autocomplete(searchRef.current, {
+      componentRestrictions: { country: 'pe' },
+      fields: ['geometry'],
+    });
+    ac.addListener('place_changed', () => {
+      const loc = ac.getPlace()?.geometry?.location;
+      if (!loc) return;
+      mapRef.current.panTo({ lat: loc.lat(), lng: loc.lng() });
+      mapRef.current.setZoom(18);
+    });
+    return () => {
+      window.google?.maps?.event?.clearInstanceListeners(ac);
+    };
+  }, [searchOpen, mapReady]);
+
+  // View type / 3D tilt
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -339,7 +440,7 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
     }
   }, [viewType]);
 
-  // Render saved nodes, lines, areas & GPS clients
+  // Render overlays
   useEffect(() => {
     const map = mapRef.current;
     const gmaps = window.google?.maps;
@@ -356,7 +457,7 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
           strokeOpacity: 0.9,
           strokeWeight: 2,
           fillColor: area.fillColor,
-          fillOpacity: area.fillOpacity ?? 0.25,
+          fillOpacity: area.fillOpacity ?? 0.2,
           map,
         });
         poly.addListener('click', () => setSelected({ kind: 'area', item: area }));
@@ -366,7 +467,7 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
 
     if (showLines) {
       for (const line of data.lines) {
-        const polyline = new gmaps.Polyline({
+        const poly = new gmaps.Polyline({
           path: line.coordinates,
           geodesic: true,
           strokeColor: line.color,
@@ -374,8 +475,8 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
           strokeWeight: line.width || 3,
           map,
         });
-        polyline.addListener('click', () => setSelected({ kind: 'line', item: line }));
-        overlaysRef.current.push(polyline);
+        poly.addListener('click', () => setSelected({ kind: 'line', item: line }));
+        overlaysRef.current.push(poly);
       }
     }
 
@@ -387,8 +488,8 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
           title: node.name,
           icon: {
             path: gmaps.SymbolPath.CIRCLE,
-            scale: 9,
-            fillColor: node.color || NODE_COLORS[node.type]?.color || '#F08106',
+            scale: 9.5,
+            fillColor: node.color || '#2563EB',
             fillOpacity: 1,
             strokeColor: '#FFFFFF',
             strokeWeight: 2.5,
@@ -404,7 +505,7 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
         const marker = new gmaps.Marker({
           position: { lat: c.lat, lng: c.lng },
           map,
-          title: `${c.name}${c.napBox ? ` · NAP ${c.napBox}` : ''}`,
+          title: c.name,
           icon: {
             path: gmaps.SymbolPath.CIRCLE,
             scale: 6.5,
@@ -420,41 +521,25 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
     }
   }, [data, mapReady, showAreas, showLines, showNodes, showClients]);
 
-  // Render live draft overlay
+  // Draft overlay
   useEffect(() => {
     const map = mapRef.current;
     const gmaps = window.google?.maps;
     if (draftOverlayRef.current) {
-      if (Array.isArray(draftOverlayRef.current)) {
-        draftOverlayRef.current.forEach((o: any) => o.setMap(null));
-      } else {
-        draftOverlayRef.current.setMap(null);
-      }
+      if (Array.isArray(draftOverlayRef.current)) draftOverlayRef.current.forEach((o: any) => o.setMap(null));
+      else draftOverlayRef.current.setMap(null);
       draftOverlayRef.current = null;
     }
     if (!map || !gmaps || draftPoints.length === 0) return;
 
-    if (tool === 'node') {
-      const m = new gmaps.Marker({
-        position: draftPoints[0],
-        map,
-        icon: {
-          path: gmaps.SymbolPath.CIRCLE,
-          scale: 11,
-          fillColor: NODE_COLORS[nodeType].color,
-          fillOpacity: 0.9,
-          strokeColor: '#FFFFFF',
-          strokeWeight: 3,
-        },
-      });
-      draftOverlayRef.current = m;
-    } else if (tool === 'line' || tool === 'ruler') {
+    if (tool === 'line' || tool === 'ruler') {
+      const col = tool === 'ruler' ? '#F08106' : lineColor;
       const line = new gmaps.Polyline({
         path: draftPoints,
         geodesic: true,
-        strokeColor: tool === 'ruler' ? '#F08106' : LINE_TYPES[lineType].color,
-        strokeWeight: tool === 'ruler' ? 3 : LINE_TYPES[lineType].width,
-        strokeOpacity: 0.9,
+        strokeColor: col,
+        strokeWeight: 3,
+        strokeOpacity: 0.95,
         map,
       });
       const dots = draftPoints.map(
@@ -467,76 +552,170 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
               scale: 5,
               fillColor: '#FFFFFF',
               fillOpacity: 1,
-              strokeColor: tool === 'ruler' ? '#F08106' : LINE_TYPES[lineType].color,
-              strokeWeight: 2,
+              strokeColor: col,
+              strokeWeight: 2.5,
             },
           }),
       );
       draftOverlayRef.current = [line, ...dots];
     } else if (tool === 'area') {
-      const cfg = AREA_COLORS[areaStatus];
-      const poly = new gmaps.Polygon({
+      draftOverlayRef.current = new gmaps.Polygon({
         paths: draftPoints,
-        strokeColor: cfg.stroke,
+        strokeColor: areaColor,
         strokeWeight: 2,
-        fillColor: cfg.fill,
-        fillOpacity: 0.25,
+        fillColor: areaColor,
+        fillOpacity: Number(areaOpacity) || 0.2,
         map,
       });
-      draftOverlayRef.current = poly;
     }
-  }, [draftPoints, tool, nodeType, lineType, areaStatus]);
+  }, [draftPoints, tool, lineColor, areaColor, areaOpacity]);
 
-  const handleSaveDraft = async () => {
-    if (draftPoints.length === 0) return;
+  const handleOpenProject = async (id: string) => {
+    setActiveMapId(id);
+    await loadMapData(id);
+    setSelected(null);
+    setDraftPoints([]);
+    setTool('select');
+    setMode('editor');
+  };
+
+  const handleCreateProject = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!projName.trim()) return;
     setSaving(true);
     try {
-      if (tool === 'node') {
-        const meta = NODE_COLORS[nodeType];
-        await apiRequest('/maps/nodes', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: draftName.trim() || `${meta.label} nuevo`,
-            type: nodeType,
-            color: meta.color,
-            lat: draftPoints[0].lat,
-            lng: draftPoints[0].lng,
-          }),
-        });
-        showToast('Nodo guardado en el mapa', 'success');
-      } else if (tool === 'line' && draftPoints.length >= 2) {
-        const meta = LINE_TYPES[lineType];
-        await apiRequest('/maps/lines', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: draftName.trim() || `${meta.label}`,
-            type: lineType,
-            coordinates: draftPoints,
-            color: meta.color,
-            width: meta.width,
-          }),
-        });
-        showToast('Línea de fibra guardada', 'success');
-      } else if (tool === 'area' && draftPoints.length >= 3) {
-        const meta = AREA_COLORS[areaStatus];
-        await apiRequest('/maps/areas', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: draftName.trim() || `Zona ${meta.label}`,
-            coordinates: draftPoints,
-            fillColor: meta.fill,
-            strokeColor: meta.stroke,
-            fillOpacity: 0.25,
-            status: areaStatus,
-          }),
-        });
-        showToast('Área de cobertura guardada', 'success');
-      }
-      setDraftPoints([]);
-      setDraftName('');
-      await loadMapData();
+      const res = await apiRequest<{ project: MapProjectSummary }>('/maps/projects', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: projName.trim(),
+          district: projDistrict.trim(),
+          description: projDesc.trim(),
+          color: projColor,
+        }),
+      });
+      setCreateProjOpen(false);
+      setProjName('');
+      setProjDistrict('');
+      setProjDesc('');
+      showToast(`Mapa "${res.project.name}" creado`, 'success');
+      await handleOpenProject(res.project.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error guardando elemento', 'error');
+      showToast(err instanceof Error ? err.message : 'Error creando mapa', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteProject = (p: MapProjectSummary) => {
+    confirmAction({
+      title: 'Eliminar mapa',
+      description: `¿Seguro que deseas eliminar "${p.name}" y todos sus nodos, líneas y áreas?`,
+      confirmText: 'Eliminar',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await apiRequest(`/maps/projects/${p.id}`, { method: 'DELETE' });
+          showToast('Mapa eliminado', 'success');
+          await loadMapData();
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'No se pudo eliminar', 'error');
+        }
+      },
+    });
+  };
+
+  const handleSaveNode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!nodeName.trim()) {
+      showToast('Ingresa el nombre del punto/nodo.', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiRequest('/maps/nodes', {
+        method: 'POST',
+        body: JSON.stringify({
+          mapId: activeMapId,
+          name: nodeName.trim(),
+          type: nodeType,
+          color: nodeColor,
+          lat: Number(nodeLat),
+          lng: Number(nodeLng),
+          address: nodeAddress.trim(),
+          capacity: nodeCapacity.trim(),
+          photoUrl: nodePhotoUrl.trim(),
+          notes: nodeNotes.trim(),
+          ...(nodeType === 'nap' ? { napThreads, napSlots } : {}),
+        }),
+      });
+      setNodeModalOpen(false);
+      showToast('Punto / Nodo guardado', 'success');
+      await loadMapData(activeMapId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error guardando punto', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveLine = async (e: FormEvent) => {
+    e.preventDefault();
+    if (draftPoints.length < 2) return;
+    setSaving(true);
+    try {
+      await apiRequest('/maps/lines', {
+        method: 'POST',
+        body: JSON.stringify({
+          mapId: activeMapId,
+          name: lineName.trim() || `${LINE_TYPES[lineType].label}`,
+          type: lineType,
+          coordinates: draftPoints,
+          color: lineColor,
+          width: LINE_TYPES[lineType].width,
+          cores: Number(lineCores) || 12,
+          notes: lineNotes.trim(),
+        }),
+      });
+      setLineModalOpen(false);
+      setDraftPoints([]);
+      setLineName('');
+      setLineNotes('');
+      showToast('Línea / Conector guardado', 'success');
+      await loadMapData(activeMapId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error guardando línea', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveArea = async (e: FormEvent) => {
+    e.preventDefault();
+    if (draftPoints.length < 3) return;
+    setSaving(true);
+    try {
+      await apiRequest('/maps/areas', {
+        method: 'POST',
+        body: JSON.stringify({
+          mapId: activeMapId,
+          name: areaName.trim() || 'Zona de Cobertura FTTH',
+          coordinates: draftPoints,
+          fillColor: areaColor,
+          strokeColor: areaColor,
+          fillOpacity: Math.max(0.1, Math.min(0.8, Number(areaOpacity) || 0.2)),
+          targetCustomers: Number(areaTarget) || 0,
+          status: areaStatus,
+          notes: areaNotes.trim(),
+        }),
+      });
+      setAreaModalOpen(false);
+      setDraftPoints([]);
+      setAreaName('');
+      setAreaNotes('');
+      showToast('Zona de cobertura guardada', 'success');
+      await loadMapData(activeMapId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error guardando zona', 'error');
     } finally {
       setSaving(false);
     }
@@ -546,21 +725,21 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
     if (!selected || selected.kind === 'client') return;
     confirmAction({
       title: 'Eliminar del mapa',
-      description: `¿Seguro que deseas eliminar "${selected.item.name}"?`,
+      description: `¿Eliminar "${selected.item.name}"?`,
       confirmText: 'Eliminar',
       destructive: true,
       onConfirm: async () => {
         try {
           const ep =
             selected.kind === 'node'
-              ? `/maps/nodes/${selected.item.id}`
+              ? `/maps/nodes/${selected.item.id}?mapId=${activeMapId}`
               : selected.kind === 'line'
-              ? `/maps/lines/${selected.item.id}`
-              : `/maps/areas/${selected.item.id}`;
+              ? `/maps/lines/${selected.item.id}?mapId=${activeMapId}`
+              : `/maps/areas/${selected.item.id}?mapId=${activeMapId}`;
           await apiRequest(ep, { method: 'DELETE' });
           setSelected(null);
           showToast('Elemento eliminado', 'success');
-          await loadMapData();
+          await loadMapData(activeMapId);
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'No se pudo eliminar', 'error');
         }
@@ -568,18 +747,8 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
     });
   };
 
-  const handleGps = () => {
-    if (!navigator.geolocation || !mapRef.current) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        mapRef.current.panTo({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        mapRef.current.setZoom(18);
-      },
-      () => showToast('No se pudo obtener tu ubicación actual.', 'warning'),
-    );
-  };
-
   const draftMeters = calcPathMeters(draftPoints);
+  const libCount = (data?.nodes.length || 0) + (data?.lines.length || 0) + (data?.areas.length || 0);
 
   if (loading) {
     return (
@@ -595,15 +764,10 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
         <MapIcon size={32} className="text-[var(--loa-accent)]" />
         <h2 className="text-[16px] font-semibold">Configura Google Maps API para activar Mapas FTTH</h2>
         <p className="text-[13px] text-[var(--loa-text-muted)] max-w-md">
-          El módulo de Mapas de Red (puntos, líneas de fibra, áreas, regla y vista 3D/relieve) usa exclusivamente <strong>Google Maps</strong>. Agrega tu API Key en <strong>Configuración → Conexiones API</strong>.
+          Agrega tu API Key de Google Maps en <strong>Configuración → Conexiones API</strong>.
         </p>
         {onNavigate && (
-          <button
-            type="button"
-            onClick={() => onNavigate('settings')}
-            className={primaryBtn.className}
-            style={primaryBtn.style}
-          >
+          <button type="button" onClick={() => onNavigate('settings')} className={primaryBtn.className} style={primaryBtn.style}>
             <Settings size={15} />
             Ir a Conexiones API
           </button>
@@ -612,286 +776,735 @@ export function MapsPage({ onNavigate }: { onNavigate?: (page: NavPage) => void 
     );
   }
 
-  return (
-    <div className="space-y-3">
-      {/* KPI + Buscador */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-          <span className="px-2.5 py-1 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] font-medium">
-            Nodos: <strong>{data?.stats.totalNodes ?? 0}</strong>
-          </span>
-          <span className="px-2.5 py-1 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] font-medium">
-            Líneas: <strong>{data?.stats.totalLines ?? 0}</strong> ({data?.stats.totalDistanceKm ?? 0} km)
-          </span>
-          <span className="px-2.5 py-1 rounded-full bg-[var(--loa-surface)] border border-[var(--loa-border)] font-medium">
-            Áreas: <strong>{data?.stats.totalAreas ?? 0}</strong> ({data?.stats.totalAreaKm2 ?? 0} km²)
-          </span>
-          <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
-            <Users size={12} /> {data?.stats.clientsWithGps ?? 0} clientes GPS
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 w-full sm:w-auto">
-          <div className="relative flex-1 sm:w-64">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)]" />
-            <input
-              ref={searchRef}
-              placeholder="Buscar dirección en Google Maps..."
-              className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] outline-none text-[12.5px]"
-            />
+  // ── VISTA 1: GALERÍA DE CARDS ("MIS MAPAS") ──
+  if (mode === 'gallery') {
+    const projects = data?.projects || [];
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[12.5px] text-[var(--loa-text-muted)]">
+              {projects.length} mapa{projects.length === 1 ? '' : 's'} guardado{projects.length === 1 ? '' : 's'} ·{' '}
+              {data?.clients.length || 0} clientes con GPS
+            </p>
           </div>
           <button
             type="button"
-            onClick={handleGps}
-            title="Mi ubicación GPS"
-            className="w-9 h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] flex items-center justify-center cursor-pointer"
+            onClick={() => setCreateProjOpen(true)}
+            className={primaryBtn.className}
+            style={primaryBtn.style}
           >
-            <Crosshair size={15} />
-          </button>
-          <button
-            type="button"
-            onClick={loadMapData}
-            title="Recargar capas"
-            className="w-9 h-9 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] flex items-center justify-center cursor-pointer"
-          >
-            <RefreshCw size={14} />
+            <Plus size={15} />
+            Nuevo mapa
           </button>
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {projects.map((p) => (
+            <div key={p.id} className="loa-card overflow-hidden flex flex-col">
+              <div className="h-2 w-full" style={{ backgroundColor: p.color || '#2563EB' }} />
+              <div className="p-5 flex-1 flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-[15.5px] font-semibold truncate">{p.name}</h3>
+                    <p className="text-[12px] text-[var(--loa-text-muted)] truncate">
+                      {p.district || 'Sin zona'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteProject(p)}
+                    className="p-1.5 rounded-lg text-[var(--loa-text-muted)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                    title="Eliminar mapa"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2 rounded-xl bg-[var(--loa-surface-muted)]/50">
+                    <p className="text-[15px] font-bold tabular-nums">{p.totalNodes}</p>
+                    <p className="text-[10.5px] text-[var(--loa-text-muted)]">Nodos</p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-[var(--loa-surface-muted)]/50">
+                    <p className="text-[15px] font-bold tabular-nums">{p.totalDistanceKm}</p>
+                    <p className="text-[10.5px] text-[var(--loa-text-muted)]">Km FO</p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-[var(--loa-surface-muted)]/50">
+                    <p className="text-[15px] font-bold tabular-nums">{p.totalAreas}</p>
+                    <p className="text-[10.5px] text-[var(--loa-text-muted)]">Zonas</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenProject(p.id)}
+                  className="mt-auto w-full h-9 rounded-xl bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)] text-[12.5px] font-semibold cursor-pointer hover:opacity-90"
+                >
+                  Abrir mapa
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Modal Nuevo Mapa */}
+        <AnimatePresence>
+          {createProjOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px]"
+              onClick={() => setCreateProjOpen(false)}
+            >
+              <motion.form
+                onSubmit={handleCreateProject}
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.97 }}
+                className={`w-full max-w-md overflow-hidden ${getModalStyleClass(design.modalStyle)}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-5 py-4 border-b border-[var(--loa-border)] flex items-center justify-between">
+                  <h3 className="text-[15.5px] font-semibold">Nuevo mapa de red</h3>
+                  <button type="button" onClick={() => setCreateProjOpen(false)} className="p-1.5 rounded-lg cursor-pointer">
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="p-5 space-y-3.5">
+                  <div>
+                    <label className="block text-[11.5px] font-semibold mb-1">Nombre *</label>
+                    <input
+                      required
+                      value={projName}
+                      onChange={(e) => setProjName(e.target.value)}
+                      placeholder="Ej: Mapa Zona Carabayllo"
+                      className="w-full h-10 px-3 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] outline-none text-[13px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11.5px] font-semibold mb-1">Distrito / Sector</label>
+                    <input
+                      value={projDistrict}
+                      onChange={(e) => setProjDistrict(e.target.value)}
+                      placeholder="Ej: Carabayllo"
+                      className="w-full h-10 px-3 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] outline-none text-[13px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11.5px] font-semibold mb-1">Color identificador</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PALETTE.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setProjColor(c)}
+                          className={`w-7 h-7 rounded-lg cursor-pointer ${projColor === c ? 'ring-2 ring-offset-2 ring-[var(--loa-accent)]' : ''}`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11.5px] font-semibold mb-1">Descripción</label>
+                    <textarea
+                      rows={2}
+                      value={projDesc}
+                      onChange={(e) => setProjDesc(e.target.value)}
+                      className="w-full p-2.5 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] outline-none text-[13px]"
+                    />
+                  </div>
+                </div>
+                <div className="px-5 py-3 border-t border-[var(--loa-border)] flex justify-end gap-2">
+                  <button type="button" onClick={() => setCreateProjOpen(false)} className="px-4 h-9 rounded-xl border border-[var(--loa-border)] text-[12.5px] cursor-pointer">
+                    Cancelar
+                  </button>
+                  <button type="submit" disabled={saving} className={primaryBtn.className} style={primaryBtn.style}>
+                    Crear mapa
+                  </button>
+                </div>
+              </motion.form>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  }
+
+  // ── VISTA 2: EDITOR DEL MAPA CON BARRAS FLOTANTES ──
+  return (
+    <div className="relative h-[calc(100vh-48px)] min-h-[540px] rounded-2xl overflow-hidden border border-[var(--loa-border)] shadow-sm">
+      <div ref={mapDivRef} className="w-full h-full" />
+
+      {/* Pill superior izquierda: ← Mis Mapas | Nombre */}
+      <div className="absolute top-3 left-3 z-20 flex items-center gap-2 px-2 py-1.5 rounded-2xl bg-[var(--loa-surface)]/95 backdrop-blur-md border border-[var(--loa-border)] shadow-lg">
+        <button
+          type="button"
+          onClick={() => setMode('gallery')}
+          className="inline-flex items-center gap-1 px-2.5 h-7 rounded-xl hover:bg-[var(--loa-surface-hover)] text-[12px] font-semibold cursor-pointer"
+        >
+          <ArrowLeft size={13} />
+          Mis Mapas
+        </button>
+        <span className="h-4 w-px bg-[var(--loa-border)]" />
+        <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-1 max-w-[160px] truncate">
+          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: data?.project.color || '#10B981' }} />
+          {data?.project.name}
+        </span>
+        <span className="hidden sm:inline px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold">
+          Modo Edición
+        </span>
       </div>
 
-      {/* Herramientas y vistas */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)]">
-          {(
-            [
-              { id: 'select', label: 'Seleccionar', icon: MousePointer2 },
-              { id: 'node', label: 'Punto', icon: MapPin },
-              { id: 'line', label: 'Línea', icon: Minus },
-              { id: 'area', label: 'Área', icon: Pentagon },
-              { id: 'ruler', label: 'Regla', icon: Ruler },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = tool === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setTool(t.id);
-                  setDraftPoints([]);
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-lg text-[12px] font-medium cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)]'
-                    : 'text-[var(--loa-text-secondary)] hover:text-[var(--loa-text)]'
-                }`}
-              >
-                <Icon size={14} />
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
+      {/* Pill superior centro: Herramientas */}
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 hidden xl:flex items-center gap-1 px-1.5 py-1.5 rounded-2xl bg-[var(--loa-surface)]/95 backdrop-blur-md border border-[var(--loa-border)] shadow-lg">
+        {(
+          [
+            { id: 'select', label: 'Explorar', icon: MousePointer2 },
+            { id: 'node', label: 'Punto', icon: MapPin },
+            { id: 'line', label: 'Línea', icon: Minus },
+            { id: 'area', label: 'Área', icon: Pentagon },
+            { id: 'ruler', label: 'Regla', icon: Ruler },
+          ] as const
+        ).map((t) => {
+          const Icon = t.icon;
+          const active = tool === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setTool(t.id);
+                setDraftPoints([]);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-xl text-[12px] font-semibold cursor-pointer transition-colors ${
+                active ? 'bg-blue-600 text-white' : 'text-[var(--loa-text-secondary)] hover:bg-[var(--loa-surface-hover)]'
+              }`}
+            >
+              <Icon size={14} />
+              {t.label}
+            </button>
+          );
+        })}
+        <span className="h-4 w-px bg-[var(--loa-border)] mx-0.5" />
+        <button
+          type="button"
+          onClick={() => setLibraryOpen((v) => !v)}
+          className="inline-flex items-center gap-1.5 px-3 h-8 rounded-xl text-[12px] font-semibold text-[var(--loa-text-secondary)] hover:bg-[var(--loa-surface-hover)] cursor-pointer"
+        >
+          <BookOpen size={14} />
+          Biblioteca
+          <span className="px-1.5 py-0.5 rounded-full bg-[var(--loa-surface-muted)] text-[10px] font-bold">
+            {libCount}
+          </span>
+        </button>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Tipo de mapa / 3D */}
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)]">
+      {/* Pill superior derecha: Buscar, 3D, Capas */}
+      <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setSearchOpen((v) => !v)}
+          className="w-9 h-9 rounded-full bg-[var(--loa-surface)]/95 border border-[var(--loa-border)] shadow-lg flex items-center justify-center cursor-pointer"
+          title="Buscar dirección"
+        >
+          <Search size={15} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewType((v) => (v === '3d' ? 'hybrid' : '3d'))}
+          className={`px-3 h-9 rounded-full border shadow-lg text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+            viewType === '3d'
+              ? 'bg-emerald-600 text-white border-emerald-500'
+              : 'bg-[var(--loa-surface)]/95 border-[var(--loa-border)]'
+          }`}
+          title="Alternar vista 3D"
+        >
+          <Mountain size={14} />
+          3D
+        </button>
+        <button
+          type="button"
+          onClick={() => setLayersOpen((v) => !v)}
+          className="w-9 h-9 rounded-full bg-[var(--loa-surface)]/95 border border-[var(--loa-border)] shadow-lg flex items-center justify-center cursor-pointer"
+          title="Capas y vistas"
+        >
+          <Layers size={15} />
+        </button>
+      </div>
+
+      {/* Buscador desplegable */}
+      {searchOpen && (
+        <div className="absolute top-14 right-3 z-20 w-72 max-w-[calc(100%-24px)] loa-card p-2 shadow-xl flex gap-1.5">
+          <input
+            ref={searchRef}
+            autoFocus
+            placeholder="Buscar dirección..."
+            className="flex-1 h-9 px-3 rounded-xl bg-[var(--loa-surface-muted)]/60 outline-none text-[12.5px]"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              navigator.geolocation?.getCurrentPosition((p) => {
+                mapRef.current?.panTo({ lat: p.coords.latitude, lng: p.coords.longitude });
+                mapRef.current?.setZoom(18);
+              });
+            }}
+            className="w-9 h-9 rounded-xl border border-[var(--loa-border)] flex items-center justify-center cursor-pointer"
+            title="GPS"
+          >
+            <Crosshair size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Menú de capas y tipo de mapa */}
+      {layersOpen && (
+        <div className="absolute top-14 right-3 z-20 w-56 loa-card p-3 shadow-xl space-y-2.5 text-[12px]">
+          <div className="grid grid-cols-2 gap-1">
             {(
               [
-                { id: 'roadmap', label: 'Mapa', icon: MapIcon },
-                { id: 'hybrid', label: 'Satélite', icon: Layers },
-                { id: 'terrain', label: 'Relieve', icon: Mountain },
-                { id: '3d', label: '3D', icon: Mountain },
+                { id: 'roadmap', label: 'Mapa' },
+                { id: 'hybrid', label: 'Satélite' },
+                { id: 'terrain', label: 'Relieve' },
+                { id: '3d', label: '3D Tilt' },
               ] as const
             ).map((v) => (
               <button
                 key={v.id}
                 type="button"
                 onClick={() => setViewType(v.id)}
-                className={`px-2.5 h-7 rounded-lg text-[11.5px] font-semibold cursor-pointer ${
-                  viewType === v.id
-                    ? 'bg-[var(--loa-accent-soft)] text-[var(--loa-accent-text)]'
-                    : 'text-[var(--loa-text-muted)] hover:text-[var(--loa-text)]'
+                className={`py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  viewType === v.id ? 'bg-[var(--loa-btn-bg)] text-[var(--loa-btn-text)]' : 'bg-[var(--loa-surface-muted)]'
                 }`}
               >
                 {v.label}
               </button>
             ))}
           </div>
-
-          {/* Toggles de capas */}
-          <div className="inline-flex items-center gap-1 text-[11px]">
+          <div className="pt-2 border-t border-[var(--loa-border)] space-y-1.5">
             {[
-              { label: 'Clientes', on: showClients, toggle: () => setShowClients((v) => !v) },
-              { label: 'Nodos', on: showNodes, toggle: () => setShowNodes((v) => !v) },
-              { label: 'Líneas', on: showLines, toggle: () => setShowLines((v) => !v) },
-              { label: 'Áreas', on: showAreas, toggle: () => setShowAreas((v) => !v) },
+              { label: `Clientes GPS (${data?.clients.length || 0})`, on: showClients, set: () => setShowClients((x) => !x) },
+              { label: `Nodos (${data?.nodes.length || 0})`, on: showNodes, set: () => setShowNodes((x) => !x) },
+              { label: `Líneas (${data?.lines.length || 0})`, on: showLines, set: () => setShowLines((x) => !x) },
+              { label: `Áreas (${data?.areas.length || 0})`, on: showAreas, set: () => setShowAreas((x) => !x) },
             ].map((l) => (
               <button
                 key={l.label}
                 type="button"
-                onClick={l.toggle}
-                className={`px-2.5 h-8 rounded-lg border font-medium cursor-pointer ${
-                  l.on
-                    ? 'border-[var(--loa-accent)]/50 bg-[var(--loa-accent-soft)]/50 text-[var(--loa-accent-text)]'
-                    : 'border-[var(--loa-border)] bg-[var(--loa-surface)] text-[var(--loa-text-muted)]'
-                }`}
+                onClick={l.set}
+                className="w-full flex items-center justify-between px-2 py-1 rounded-lg hover:bg-[var(--loa-surface-hover)] cursor-pointer"
               >
-                {l.label}
+                <span>{l.label}</span>
+                <span className={`w-2.5 h-2.5 rounded-full ${l.on ? 'bg-emerald-500' : 'bg-slate-300'}`} />
               </button>
             ))}
           </div>
         </div>
+      )}
+
+      {/* Badge altitud inferior izquierda */}
+      <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--loa-surface)]/95 border border-[var(--loa-border)] shadow-lg text-[11.5px] font-semibold">
+        <Mountain size={13} className="text-emerald-600" />
+        <span>{elevationM !== null ? `${elevationM} m.s.n.m.` : 'Google Maps'}</span>
+        {viewType === '3d' && (
+          <button
+            type="button"
+            onClick={() => setViewType('hybrid')}
+            className="ml-1 px-1.5 py-0.5 rounded bg-[var(--loa-surface-muted)] text-[10px] cursor-pointer"
+          >
+            2D
+          </button>
+        )}
       </div>
 
-      {/* Barra contextual de dibujo */}
-      {tool !== 'select' && (
-        <div className="loa-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {tool === 'node' && (
-              <div className="w-40">
-                <CustomSelect
-                  value={nodeType}
-                  onChange={(v) => setNodeType(v as MapNode['type'])}
-                  options={Object.entries(NODE_COLORS).map(([k, v]) => ({ value: k, label: v.label }))}
-                />
-              </div>
-            )}
-            {tool === 'line' && (
-              <div className="w-44">
-                <CustomSelect
-                  value={lineType}
-                  onChange={(v) => setLineType(v as MapLine['type'])}
-                  options={Object.entries(LINE_TYPES).map(([k, v]) => ({ value: k, label: v.label }))}
-                />
-              </div>
-            )}
-            {tool === 'area' && (
-              <div className="w-40">
-                <CustomSelect
-                  value={areaStatus}
-                  onChange={(v) => setAreaStatus(v as MapArea['status'])}
-                  options={Object.entries(AREA_COLORS).map(([k, v]) => ({ value: k, label: v.label }))}
-                />
-              </div>
-            )}
-            {tool !== 'ruler' && (
-              <input
-                value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
-                placeholder="Nombre (opcional)"
-                className="h-9 px-3 rounded-xl bg-[var(--loa-surface-muted)]/60 border border-[var(--loa-border)] outline-none text-[12.5px]"
-              />
-            )}
-            <span className="text-[12px] text-[var(--loa-text-muted)] font-mono">
-              {tool === 'ruler'
-                ? `${draftPoints.length} pt · ${draftMeters >= 1000 ? `${(draftMeters / 1000).toFixed(2)} km` : `${Math.round(draftMeters)} m`}`
-                : tool === 'line'
-                ? `${draftPoints.length} pt · ${Math.round(draftMeters)} m`
-                : `${draftPoints.length} punto(s) marcado(s)`}
-            </span>
-          </div>
+      {/* Barra inferior flotante para Línea / Área / Regla (Imagen 3) */}
+      {(tool === 'line' || tool === 'area' || tool === 'ruler') && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-2xl bg-[var(--loa-surface)]/95 backdrop-blur-md border border-[var(--loa-border)] shadow-xl text-[12px]">
+          <span className="font-semibold">
+            {tool === 'line' ? 'Línea FO:' : tool === 'area' ? 'Zona:' : 'Regla:'}
+          </span>
+          <span className="font-mono font-bold">
+            {draftMeters >= 1000 ? `${(draftMeters / 1000).toFixed(2)} km` : `${Math.round(draftMeters)} m`}
+          </span>
+          <span className="text-[var(--loa-text-muted)]">({draftPoints.length} pt)</span>
+          <button
+            type="button"
+            onClick={() => setDraftPoints((p) => p.slice(0, -1))}
+            disabled={draftPoints.length === 0}
+            className="inline-flex items-center gap-1 px-2.5 h-7 rounded-lg border border-[var(--loa-border)] cursor-pointer disabled:opacity-40"
+          >
+            <Undo2 size={12} /> Deshacer
+          </button>
+          <button
+            type="button"
+            onClick={() => setDraftPoints([])}
+            disabled={draftPoints.length === 0}
+            className="px-2.5 h-7 rounded-lg border border-[var(--loa-border)] text-rose-500 cursor-pointer disabled:opacity-40"
+          >
+            Limpiar
+          </button>
+          {tool === 'line' && draftPoints.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => setLineModalOpen(true)}
+              className="px-3 h-7 rounded-lg bg-emerald-600 text-white font-semibold cursor-pointer inline-flex items-center gap-1"
+            >
+              <Check size={13} /> Guardar Conector
+            </button>
+          )}
+          {tool === 'area' && draftPoints.length >= 3 && (
+            <button
+              type="button"
+              onClick={() => setAreaModalOpen(true)}
+              className="px-3 h-7 rounded-lg bg-blue-600 text-white font-semibold cursor-pointer inline-flex items-center gap-1"
+            >
+              <Check size={13} /> Guardar Zona
+            </button>
+          )}
+        </div>
+      )}
 
-          <div className="flex items-center gap-1.5">
-            {draftPoints.length > 0 && (
+      {/* Drawer Biblioteca */}
+      {libraryOpen && (
+        <div className="absolute top-14 left-3 z-20 w-72 max-h-[70%] loa-card overflow-hidden flex flex-col shadow-xl">
+          <div className="px-3.5 py-2.5 border-b border-[var(--loa-border)] flex items-center justify-between">
+            <span className="text-[12.5px] font-semibold">Biblioteca ({libCount})</span>
+            <button type="button" onClick={() => setLibraryOpen(false)} className="p-1 cursor-pointer"><X size={14} /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto divide-y divide-[var(--loa-border)] text-[12px]">
+            {(data?.nodes || []).map((n) => (
               <button
+                key={n.id}
                 type="button"
-                onClick={() => setDraftPoints([])}
-                className="px-3 h-8 rounded-lg border border-[var(--loa-border)] text-[12px] cursor-pointer"
+                onClick={() => {
+                  mapRef.current?.panTo({ lat: n.lat, lng: n.lng });
+                  mapRef.current?.setZoom(18);
+                  setSelected({ kind: 'node', item: n });
+                }}
+                className="w-full px-3.5 py-2 text-left hover:bg-[var(--loa-surface-hover)] flex items-center justify-between cursor-pointer"
               >
-                Limpiar
+                <span className="truncate font-medium">{n.name}</span>
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: n.color }} />
               </button>
-            )}
-            {tool !== 'ruler' &&
-              ((tool === 'node' && draftPoints.length >= 1) ||
-                (tool === 'line' && draftPoints.length >= 2) ||
-                (tool === 'area' && draftPoints.length >= 3)) && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleSaveDraft}
-                  className={`h-8 px-3 text-[12px] ${primaryBtn.className}`}
-                  style={primaryBtn.style}
-                >
-                  {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                  Guardar
-                </button>
-              )}
+            ))}
+            {(data?.lines || []).map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => setSelected({ kind: 'line', item: l })}
+                className="w-full px-3.5 py-2 text-left hover:bg-[var(--loa-surface-hover)] flex items-center justify-between cursor-pointer"
+              >
+                <span className="truncate">{l.name}</span>
+                <span className="font-mono text-[10.5px] text-[var(--loa-text-muted)]">{l.distanceMeters}m</span>
+              </button>
+            ))}
+            {(data?.areas || []).map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => setSelected({ kind: 'area', item: a })}
+                className="w-full px-3.5 py-2 text-left hover:bg-[var(--loa-surface-hover)] flex items-center justify-between cursor-pointer"
+              >
+                <span className="truncate">{a.name}</span>
+                <span className="font-mono text-[10.5px] text-[var(--loa-text-muted)]">{a.surfaceAreaKm2}km²</span>
+              </button>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Contenedor del Mapa */}
-      <div className="relative loa-card overflow-hidden h-[calc(100vh-235px)] min-h-[460px]">
-        <div ref={mapDivRef} className="w-full h-full" />
-
-        {/* Panel lateral de elemento seleccionado */}
-        {selected && (
-          <div className="absolute top-3 right-3 w-72 max-w-[calc(100%-24px)] loa-card p-3.5 shadow-xl space-y-2 z-10">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[10.5px] uppercase font-bold tracking-wider text-[var(--loa-accent)]">
-                  {selected.kind === 'client'
-                    ? 'Cliente GPS'
-                    : selected.kind === 'node'
-                    ? NODE_COLORS[selected.item.type]?.label
-                    : selected.kind === 'line'
-                    ? LINE_TYPES[selected.item.type]?.label
-                    : 'Área de cobertura'}
-                </p>
-                <p className="text-[13.5px] font-semibold truncate">{selected.item.name}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelected(null)}
-                className="p-1 rounded-lg hover:bg-[var(--loa-surface-hover)] cursor-pointer"
-              >
-                <X size={14} />
-              </button>
-            </div>
-
-            {selected.kind === 'client' ? (
-              <div className="text-[12px] space-y-1 text-[var(--loa-text-secondary)]">
-                <p>{selected.item.address || 'Sin dirección'}</p>
-                <p className="font-mono text-[11px]">{selected.item.coords}</p>
-                {selected.item.napBox && (
-                  <p>
-                    NAP: <strong>{selected.item.napBox}</strong> {selected.item.port ? `· Puerto ${selected.item.port}` : ''}
-                  </p>
-                )}
-                {selected.item.powerDbm && <p>Potencia: <strong>{selected.item.powerDbm} dBm</strong></p>}
-              </div>
-            ) : selected.kind === 'node' ? (
-              <div className="text-[12px] space-y-1 text-[var(--loa-text-secondary)]">
-                <p className="font-mono text-[11px]">
-                  {selected.item.lat.toFixed(6)}, {selected.item.lng.toFixed(6)}
-                </p>
-                {selected.item.address && <p>{selected.item.address}</p>}
-              </div>
-            ) : selected.kind === 'line' ? (
-              <p className="text-[12px] font-mono text-[var(--loa-text-secondary)]">
-                Distancia: {selected.item.distanceMeters >= 1000 ? `${(selected.item.distanceMeters / 1000).toFixed(2)} km` : `${selected.item.distanceMeters} m`}
-              </p>
-            ) : (
-              <p className="text-[12px] font-mono text-[var(--loa-text-secondary)]">
-                Superficie: {selected.item.surfaceAreaKm2} km²
-              </p>
-            )}
-
-            {selected.kind !== 'client' && (
-              <button
-                type="button"
-                onClick={handleDeleteSelected}
-                className="w-full h-8 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Trash2 size={13} />
-                Eliminar del mapa
-              </button>
-            )}
+      {/* Panel elemento seleccionado */}
+      {selected && (
+        <div className="absolute bottom-14 right-3 z-20 w-72 loa-card p-3.5 shadow-xl space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[13.5px] font-semibold truncate">{selected.item.name}</p>
+            <button type="button" onClick={() => setSelected(null)} className="p-1 cursor-pointer"><X size={14} /></button>
           </div>
+          {selected.kind === 'node' && (
+            <p className="text-[11px] font-mono text-[var(--loa-text-muted)]">
+              {selected.item.lat.toFixed(6)}, {selected.item.lng.toFixed(6)}
+              {selected.item.napSlots ? ` · ${selected.item.napSlots.filter((s) => s.name).length}/${selected.item.napThreads || 8} hilos` : ''}
+            </p>
+          )}
+          {selected.kind === 'line' && (
+            <p className="text-[11.5px] font-mono text-[var(--loa-text-muted)]">Distancia: {selected.item.distanceMeters} m</p>
+          )}
+          {selected.kind === 'area' && (
+            <p className="text-[11.5px] font-mono text-[var(--loa-text-muted)]">Superficie: {selected.item.surfaceAreaKm2} km²</p>
+          )}
+          {selected.kind === 'client' && (
+            <p className="text-[11.5px] text-[var(--loa-text-muted)]">{selected.item.address} · {selected.item.coords}</p>
+          )}
+          {selected.kind !== 'client' && (
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              className="w-full h-8 rounded-lg bg-rose-500/12 text-rose-600 text-[12px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Trash2 size={13} /> Eliminar
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* MODAL: CREAR NUEVO PUNTO / NODO (Imagen 2) */}
+      <AnimatePresence>
+        {nodeModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[110] flex items-center justify-center p-3 bg-black/50 backdrop-blur-[2px]"
+            onClick={() => setNodeModalOpen(false)}
+          >
+            <motion.form
+              onSubmit={handleSaveNode}
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              className={`w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden ${getModalStyleClass(design.modalStyle)}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 border-b border-[var(--loa-border)] flex items-center justify-between shrink-0">
+                <h3 className="text-[15.5px] font-semibold">Crear Nuevo Punto / Nodo</h3>
+                <button type="button" onClick={() => setNodeModalOpen(false)} className="p-1.5 rounded-lg cursor-pointer"><X size={16} /></button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wide text-[var(--loa-text-muted)] mb-1">Nombre del punto / nodo *</label>
+                  <input required value={nodeName} onChange={(e) => setNodeName(e.target.value)} placeholder="Ej: Caja NAP-04, Torre Central..." className="w-full h-10 px-3 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] outline-none text-[13px]" />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wide text-[var(--loa-text-muted)] mb-1.5">Tipo de elemento</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                    {NODE_TYPE_CARDS.map((card) => {
+                      const Icon = card.icon;
+                      const active = nodeType === card.id;
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          onClick={() => {
+                            setNodeType(card.id);
+                            setNodeColor(card.color);
+                          }}
+                          className={`p-2.5 rounded-xl border text-center flex flex-col items-center gap-1 cursor-pointer transition-colors ${
+                            active ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400' : 'border-[var(--loa-border)] bg-[var(--loa-surface)]'
+                          }`}
+                        >
+                          <Icon size={16} />
+                          <span className="text-[11px] font-semibold leading-tight">{card.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {nodeType === 'nap' && (
+                  <div className="p-4 rounded-2xl border border-[var(--loa-border)] bg-[var(--loa-surface-muted)]/30 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[12.5px] font-semibold">Distribución de Hilos NAP</p>
+                        <p className="text-[11px] text-[var(--loa-text-muted)]">
+                          {napSlots.filter((s) => s.name.trim()).length}/{napThreads} Hilos Ocupados
+                        </p>
+                      </div>
+                      <div className="inline-flex p-0.5 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)]">
+                        {([8, 16] as const).map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => {
+                              setNapThreads(cnt);
+                              setNapSlots((prev) =>
+                                Array.from({ length: cnt }, (_, i) => prev[i] || { port: i + 1, name: '', address: '', phone: '', startDate: '', status: 'empty' }),
+                              );
+                            }}
+                            className={`px-3 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer ${
+                              napThreads === cnt ? 'bg-blue-600 text-white' : 'text-[var(--loa-text-muted)]'
+                            }`}
+                          >
+                            {cnt} Hilos
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                      {napSlots.map((slot, idx) => (
+                        <div key={slot.port} className="p-3 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] space-y-2">
+                          <span className="text-[11px] font-bold">
+                            Hilo #{slot.port} · {slot.name.trim() ? 'Ocupado' : 'Libre'}
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              value={slot.name}
+                              onChange={(e) => setNapSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, name: e.target.value, status: e.target.value.trim() ? 'active' : 'empty' } : s)))}
+                              placeholder="Nombre abonado"
+                              className="h-8 px-2 rounded-lg border border-[var(--loa-border)] text-[11.5px] bg-transparent outline-none"
+                            />
+                            <input
+                              value={slot.address}
+                              onChange={(e) => setNapSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, address: e.target.value } : s)))}
+                              placeholder="Dirección"
+                              className="h-8 px-2 rounded-lg border border-[var(--loa-border)] text-[11.5px] bg-transparent outline-none"
+                            />
+                            <input
+                              value={slot.phone}
+                              onChange={(e) => setNapSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, phone: e.target.value } : s)))}
+                              placeholder="Celular"
+                              className="h-8 px-2 rounded-lg border border-[var(--loa-border)] text-[11.5px] bg-transparent outline-none"
+                            />
+                            <input
+                              type="date"
+                              value={slot.startDate}
+                              onChange={(e) => setNapSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, startDate: e.target.value } : s)))}
+                              className="h-8 px-2 rounded-lg border border-[var(--loa-border)] text-[11.5px] bg-transparent outline-none"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wide text-[var(--loa-text-muted)] mb-1.5">Color del marcador</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PALETTE.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNodeColor(c)}
+                        className={`w-7 h-7 rounded-lg cursor-pointer ${nodeColor === c ? 'ring-2 ring-offset-2 ring-blue-500' : ''}`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">Latitud</label>
+                    <input value={nodeLat} onChange={(e) => setNodeLat(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-[var(--loa-border)] font-mono text-[12px]" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">Longitud</label>
+                    <input value={nodeLng} onChange={(e) => setNodeLng(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-[var(--loa-border)] font-mono text-[12px]" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">Capacidad / Puertos</label>
+                    <input value={nodeCapacity} onChange={(e) => setNodeCapacity(e.target.value)} placeholder="Ej: 16 puertos (10 libres)" className="w-full h-9 px-3 rounded-xl border border-[var(--loa-border)] text-[12.5px]" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">Dirección / Referencia</label>
+                    <input value={nodeAddress} onChange={(e) => setNodeAddress(e.target.value)} placeholder="Ej: Av. Rivera Navarrete 450" className="w-full h-9 px-3 rounded-xl border border-[var(--loa-border)] text-[12.5px]" />
+                  </div>
+                </div>
+                <textarea rows={2} value={nodeNotes} onChange={(e) => setNodeNotes(e.target.value)} placeholder="Notas técnicas..." className="w-full p-2.5 rounded-xl border border-[var(--loa-border)] text-[12.5px]" />
+              </div>
+              <div className="px-5 py-3 border-t border-[var(--loa-border)] flex justify-end gap-2 shrink-0">
+                <button type="button" onClick={() => setNodeModalOpen(false)} className="px-4 h-9 rounded-xl border border-[var(--loa-border)] text-[12.5px] cursor-pointer">Cancelar</button>
+                <button type="submit" disabled={saving} className={primaryBtn.className} style={primaryBtn.style}>Guardar Punto</button>
+              </div>
+            </motion.form>
+          </motion.div>
         )}
-      </div>
+      </AnimatePresence>
+
+      {/* MODAL: GUARDAR CONECTOR / LÍNEA */}
+      <AnimatePresence>
+        {lineModalOpen && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/50" onClick={() => setLineModalOpen(false)}>
+            <motion.form onSubmit={handleSaveLine} initial={{ scale: 0.96 }} animate={{ scale: 1 }} className={`w-full max-w-md overflow-hidden ${getModalStyleClass(design.modalStyle)}`} onClick={(e) => e.stopPropagation()}>
+              <div className="px-5 py-3.5 border-b border-[var(--loa-border)] flex items-center justify-between">
+                <h3 className="text-[15px] font-semibold">Guardar Línea / Conector FO</h3>
+                <button type="button" onClick={() => setLineModalOpen(false)} className="p-1 cursor-pointer"><X size={16} /></button>
+              </div>
+              <div className="p-5 space-y-3">
+                <input required value={lineName} onChange={(e) => setLineName(e.target.value)} placeholder="Nombre de la línea *" className="w-full h-10 px-3 rounded-xl border border-[var(--loa-border)] text-[13px]" />
+                <CustomSelect
+                  value={lineType}
+                  onChange={(v) => {
+                    const lt = v as LineType;
+                    setLineType(lt);
+                    setLineColor(LINE_TYPES[lt].color);
+                  }}
+                  options={Object.entries(LINE_TYPES).map(([k, v]) => ({ value: k, label: v.label }))}
+                />
+                <input type="number" min={1} value={lineCores} onChange={(e) => setLineCores(e.target.value)} placeholder="Hilos / Cores" className="w-full h-10 px-3 rounded-xl border border-[var(--loa-border)] text-[13px]" />
+                <div className="flex flex-wrap gap-1.5">
+                  {PALETTE.map((c) => (
+                    <button key={c} type="button" onClick={() => setLineColor(c)} className={`w-6 h-6 rounded-lg cursor-pointer ${lineColor === c ? 'ring-2 ring-offset-2 ring-blue-500' : ''}`} style={{ backgroundColor: c }} />
+                  ))}
+                </div>
+                <textarea rows={2} value={lineNotes} onChange={(e) => setLineNotes(e.target.value)} placeholder="Notas técnicas..." className="w-full p-2.5 rounded-xl border border-[var(--loa-border)] text-[12.5px]" />
+              </div>
+              <div className="px-5 py-3 border-t border-[var(--loa-border)] flex justify-end gap-2">
+                <button type="button" onClick={() => setLineModalOpen(false)} className="px-4 h-9 rounded-xl border border-[var(--loa-border)] text-[12.5px] cursor-pointer">Cancelar</button>
+                <button type="submit" disabled={saving} className={primaryBtn.className} style={primaryBtn.style}>Guardar Conector</button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* MODAL: GUARDAR ZONA DE COBERTURA (Imagen 4) */}
+      <AnimatePresence>
+        {areaModalOpen && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/50" onClick={() => setAreaModalOpen(false)}>
+            <motion.form onSubmit={handleSaveArea} initial={{ scale: 0.96 }} animate={{ scale: 1 }} className={`w-full max-w-lg overflow-hidden ${getModalStyleClass(design.modalStyle)}`} onClick={(e) => e.stopPropagation()}>
+              <div className="px-5 py-3.5 border-b border-[var(--loa-border)] flex items-center justify-between">
+                <h3 className="text-[15.5px] font-semibold">Guardar Zona de Cobertura</h3>
+                <button type="button" onClick={() => setAreaModalOpen(false)} className="p-1 cursor-pointer"><X size={16} /></button>
+              </div>
+              <div className="p-5 space-y-3.5">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-[var(--loa-text-muted)] mb-1">Nombre de la zona *</label>
+                  <input required value={areaName} onChange={(e) => setAreaName(e.target.value)} placeholder="Zona de Cobertura FTTH" className="w-full h-10 px-3 rounded-xl border border-[var(--loa-border)] text-[13px]" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-[var(--loa-text-muted)] mb-1.5">Color de relleno & borde</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PALETTE.map((c) => (
+                      <button key={c} type="button" onClick={() => setAreaColor(c)} className={`w-7 h-7 rounded-lg cursor-pointer ${areaColor === c ? 'ring-2 ring-offset-2 ring-blue-500' : ''}`} style={{ backgroundColor: c }} />
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-[var(--loa-text-muted)] mb-1">Opacidad (0.1 - 0.8)</label>
+                    <input type="number" step="0.1" min="0.1" max="0.8" value={areaOpacity} onChange={(e) => setAreaOpacity(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-[var(--loa-border)] text-[13px]" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-[var(--loa-text-muted)] mb-1">Abonados proyectados</label>
+                    <input type="number" min="0" value={areaTarget} onChange={(e) => setAreaTarget(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-[var(--loa-border)] text-[13px]" />
+                  </div>
+                </div>
+                <CustomSelect
+                  value={areaStatus}
+                  onChange={(v) => setAreaStatus(v as AreaStatus)}
+                  options={[
+                    { value: 'active', label: 'Activa' },
+                    { value: 'expansion', label: 'Expansión' },
+                    { value: 'planned', label: 'Planificada' },
+                  ]}
+                />
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-[var(--loa-text-muted)] mb-1">Notas técnicas / sector</label>
+                  <textarea rows={2} value={areaNotes} onChange={(e) => setAreaNotes(e.target.value)} placeholder="Detalles de factibilidad, sector, OLT de cabecera..." className="w-full p-2.5 rounded-xl border border-[var(--loa-border)] text-[12.5px]" />
+                </div>
+              </div>
+              <div className="px-5 py-3 border-t border-[var(--loa-border)] flex justify-end gap-2">
+                <button type="button" onClick={() => setAreaModalOpen(false)} className="px-4 h-9 rounded-xl border border-[var(--loa-border)] text-[12.5px] cursor-pointer">Cancelar</button>
+                <button type="submit" disabled={saving} className={primaryBtn.className} style={primaryBtn.style}>Guardar Zona</button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
