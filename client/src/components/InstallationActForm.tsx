@@ -15,6 +15,7 @@ import {
   ScanLine,
 } from 'lucide-react';
 import { useDesign } from '../context/DesignContext';
+import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import type {
   BackpackEntry,
@@ -120,6 +121,7 @@ export function InstallationActForm({
   hideSaveClientToggle = false,
 }: InstallationActFormProps) {
   const { showToast } = useDesign();
+  const { user: currentUser } = useAuth();
   const [lookingUp, setLookingUp] = useState(false);
   const [geolocating, setGeolocating] = useState(false);
   const [selectedEvidenceType, setSelectedEvidenceType] = useState('Foto Router / ONT (MAC)');
@@ -133,10 +135,18 @@ export function InstallationActForm({
   const loadTechBackpack = useCallback(async () => {
     setLoadingBackpack(true);
     try {
-      const qs = techUserId ? `?userId=${encodeURIComponent(techUserId)}` : '';
-      const res = await apiRequest<BackpackResponse>(`/inventory/backpack${qs}`);
-      const items = res.backpacks?.[0]?.items || [];
-      setBackpackItems(items);
+      const isSelf = !techUserId || techUserId === currentUser?.id;
+      if (isSelf) {
+        const selfRes = await apiRequest<{ backpacks?: BackpackResponse['backpacks'] }>(
+          '/inventory/my-backpack',
+        );
+        setBackpackItems(selfRes.backpacks?.[0]?.items || []);
+      } else {
+        const res = await apiRequest<BackpackResponse>(
+          `/inventory/backpack?userId=${encodeURIComponent(techUserId)}`,
+        );
+        setBackpackItems(res.backpacks?.[0]?.items || []);
+      }
     } catch {
       try {
         const selfRes = await apiRequest<{ backpacks?: BackpackResponse['backpacks'] }>(
@@ -149,7 +159,7 @@ export function InstallationActForm({
     } finally {
       setLoadingBackpack(false);
     }
-  }, [techUserId]);
+  }, [techUserId, currentUser?.id]);
 
   useEffect(() => {
     loadTechBackpack();
