@@ -2,6 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { deductActItemsFromBackpack } from '../lib/backpack.js';
+
+const FINAL_ACT_STATUSES = ['Finalizado', 'Completado', 'Instalado'];
 
 const router = Router();
 
@@ -188,7 +191,25 @@ router.post('/', requireAuth, requirePermission('actas.crear', 'clientes.crear')
     },
   });
 
-  res.status(201).json({ act });
+  let backpackDeducted = 0;
+  const techId = act.assignedTechId || act.responsibleTechId;
+  if (FINAL_ACT_STATUSES.includes(String(act.finalStatus || '')) && techId) {
+    try {
+      backpackDeducted = await deductActItemsFromBackpack({
+        tenantId,
+        actCode: act.code || act.id,
+        techId,
+        clientName: act.clientName,
+        installAddress: act.installAddress || '',
+        equipments: Array.isArray(act.equipments) ? act.equipments : [],
+        materials: Array.isArray(act.materials) ? act.materials : [],
+      });
+    } catch {
+      backpackDeducted = 0;
+    }
+  }
+
+  res.status(201).json({ act, backpackDeducted });
 });
 
 router.patch('/:id', requireAuth, requirePermission('actas.editar'), async (req: AuthRequest, res) => {
@@ -227,7 +248,25 @@ router.patch('/:id', requireAuth, requirePermission('actas.editar'), async (req:
     },
   });
 
-  res.json({ act });
+  let backpackDeducted = 0;
+  const techId = act.assignedTechId || act.responsibleTechId;
+  if (FINAL_ACT_STATUSES.includes(String(act.finalStatus || '')) && techId) {
+    try {
+      backpackDeducted = await deductActItemsFromBackpack({
+        tenantId,
+        actCode: act.code || act.id,
+        techId,
+        clientName: act.clientName,
+        installAddress: act.installAddress || '',
+        equipments: Array.isArray(act.equipments) ? act.equipments : [],
+        materials: Array.isArray(act.materials) ? act.materials : [],
+      });
+    } catch {
+      backpackDeducted = 0;
+    }
+  }
+
+  res.json({ act, backpackDeducted });
 });
 
 router.delete('/:id', requireAuth, requirePermission('actas.eliminar'), async (req: AuthRequest, res) => {

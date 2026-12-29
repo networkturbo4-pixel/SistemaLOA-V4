@@ -5,6 +5,7 @@ import {
   Users,
   Package,
   Boxes,
+  Backpack,
   FileCheck2,
   MessageSquare,
   Workflow,
@@ -422,6 +423,16 @@ export function Sidebar({
             { key: 'services', label: 'Servicios', icon: Package, show: hasPermission('servicios.ver') || hasPermission('servicios.crear') },
             { key: 'installations', label: 'Actas', icon: FileCheck2, show: hasPermission('actas.ver') || hasPermission('actas.crear') },
             { key: 'inventory', label: 'Inventario', icon: Boxes, show: hasPermission('inventario.ver') || hasPermission('inventario.crear') },
+            {
+              key: 'backpack',
+              label: 'Mochila',
+              icon: Backpack,
+              show:
+                hasPermission('mochila.ver') ||
+                hasPermission('mochila.ver_todos') ||
+                hasPermission('inventario.ver') ||
+                hasPermission('inventario.asignar'),
+            },
             { key: 'settings', label: 'Configuración', icon: Settings, show: canViewSettings },
           ] as const
         )

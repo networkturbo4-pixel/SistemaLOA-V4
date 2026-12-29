@@ -1,7 +1,7 @@
 export type Role = 'ADMIN' | 'MANAGER' | 'MEMBER';
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-export type NavPage = 'dashboard' | 'clients' | 'services' | 'installations' | 'inventory' | 'messages' | 'automation' | 'settings';
+export type NavPage = 'dashboard' | 'clients' | 'services' | 'installations' | 'inventory' | 'backpack' | 'messages' | 'automation' | 'settings';
 
 export type ButtonStyleId = 'solid' | 'soft' | 'outline' | 'ghost' | 'pill' | 'elevated';
 export type ModalStyleId = 'minimal' | 'glass' | 'bordered' | 'centered-icon' | 'split' | 'dark-card';
@@ -517,6 +517,58 @@ export interface InventoryBulkConfig {
   unitSku?: string;
   allowDecimals?: boolean;
   barcodes?: string[];
+}
+
+export interface BackpackAlert {
+  severity: 'danger' | 'warning';
+  label: string;
+}
+
+export interface BackpackEntry {
+  key: string;
+  productId: string;
+  code: string;
+  barcode: string;
+  name: string;
+  productType: 'SIMPLE' | 'BULK' | 'EPP';
+  category: string;
+  unit: string;
+  currency: string;
+  unitCost: number;
+  variantName: string;
+  serialMac: string;
+  quantity: number;
+  totalValue: number;
+  photo: string | null;
+  assignedAt: string;
+  alerts: BackpackAlert[];
+}
+
+export interface BackpackUserSummary {
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+  title: string;
+  avatarUrl: string | null;
+  isActive: boolean;
+  totalItems: number;
+  totalUnits: number;
+  totalValue: number;
+  alertsCount: number;
+  dangerAlertsCount: number;
+  countsByType: {
+    SIMPLE: number;
+    BULK: number;
+    EPP: number;
+  };
+  items: BackpackEntry[];
+}
+
+export interface BackpackResponse {
+  canViewAll: boolean;
+  canAssign: boolean;
+  backpacks: BackpackUserSummary[];
 }
 
 export interface InventoryExpiryConfig {

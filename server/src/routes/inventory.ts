@@ -2,7 +2,8 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { getUserPermissions, requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { buildUidTag, computeBackpacks } from '../lib/backpack.js';
 
 const router = Router();
 
@@ -732,6 +733,349 @@ router.post(
     });
 
     res.json({ ok: true });
+  },
+);
+
+// ──────────────────────────────────────────────────────────────
+// MOCHILA Y ASIGNACIÓN / DESASIGNACIÓN / TRANSFERENCIA
+// ──────────────────────────────────────────────────────────────
+router.get(
+  '/backpack',
+  requireAuth,
+  requirePermission('mochila.ver', 'mochila.ver_todos', 'inventario.ver', 'inventario.asignar'),
+  async (req: AuthRequest, res) => {
+    const authUser = req.user!;
+    const perms = await getUserPermissions(authUser.userId, authUser.tenantId);
+    const hasPerm = (key: string) => authUser.role === 'ADMIN' || perms.includes('*') || perms.includes(key);
+
+    const canViewAll =
+      hasPerm('mochila.ver_todos') ||
+      hasPerm('inventario.ver') ||
+      hasPerm('inventario.asignar');
+
+    const requestedUserId = String(req.query.userId ?? '').trim();
+    const filterUserId = canViewAll ? requestedUserId || undefined : authUser.userId;
+
+    const backpacks = await computeBackpacks(authUser.tenantId, filterUserId);
+    res.json({
+      canViewAll,
+      canAssign:
+        hasPerm('inventario.asignar') ||
+        hasPerm('inventario.editar') ||
+        hasPerm('inventario.crear'),
+      backpacks,
+    });
+  },
+);
+
+const assignSchema = z.object({
+  userId: z.string().min(1, 'Selecciona un usuario'),
+  productId: z.string().min(1, 'Selecciona un producto'),
+  quantity: z.coerce.number().positive('La cantidad debe ser mayor a 0'),
+  serialMac: z.string().optional().default(''),
+  variantName: z.string().optional().default(''),
+  notes: z.string().optional().default(''),
+});
+
+router.post(
+  '/assign',
+  requireAuth,
+  requirePermission('inventario.asignar', 'inventario.editar', 'inventario.crear'),
+  async (req: AuthRequest, res) => {
+    const tenantId = req.user!.tenantId;
+    const parsed = assignSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+      return;
+    }
+
+    const { userId, productId, quantity, serialMac, variantName, notes } = parsed.data;
+    const [targetUser, product] = await Promise.all([
+      prisma.user.findFirst({ where: { id: userId, tenantId }, select: { id: true, name: true } }),
+      prisma.inventoryProduct.findFirst({ where: { id: productId, tenantId } }),
+    ]);
+
+    if (!targetUser) {
+      res.status(404).json({ error: 'Usuario no encontrado en este tenant.' });
+      return;
+    }
+    if (!product) {
+      res.status(404).json({ error: 'Producto no encontrado.' });
+      return;
+    }
+
+    const currentStock = Number(product.stock) || 0;
+    if (quantity > currentStock) {
+      res.status(400).json({
+        error: `Stock insuficiente en almacén. Disponible: ${currentStock} ${product.unit}`,
+      });
+      return;
+    }
+
+    let updatedVariants: any[] | null = null;
+    if (product.productType === 'EPP' && variantName.trim() && Array.isArray(product.variants)) {
+      updatedVariants = (product.variants as any[]).map((v) => {
+        if (String(v?.name || '').trim().toLowerCase() === variantName.trim().toLowerCase()) {
+          const nextVQty = Math.max(0, (Number(v.qty) || 0) - quantity);
+          return { ...v, qty: nextVQty };
+        }
+        return v;
+      });
+    }
+
+    const unitCost = Number(product.purchasePrice) || 0;
+    const nextStock = Math.round((currentStock - quantity) * 100) / 100;
+
+    const movement = await prisma.$transaction(async (tx) => {
+      const created = await tx.inventoryMovement.create({
+        data: {
+          tenantId,
+          productId: product.id,
+          kind: 'ASSIGNMENT',
+          quantity,
+          unitCost,
+          totalCost: Math.round(quantity * unitCost * 100) / 100,
+          status: 'EN_CUSTODIA',
+          staffName: targetUser.name,
+          serialMac: serialMac.trim(),
+          variantName: variantName.trim(),
+          notes: buildUidTag(targetUser.id, notes.trim() || `Asignado a mochila de ${targetUser.name}`),
+          occurredAt: new Date(),
+        },
+      });
+
+      await tx.inventoryProduct.update({
+        where: { id: product.id },
+        data: {
+          stock: nextStock,
+          status: computeStatus(nextStock, Number(product.minStock), product.status),
+          ...(updatedVariants ? { variants: updatedVariants } : {}),
+        },
+      });
+
+      return created;
+    });
+
+    res.status(201).json({ ok: true, movement: serializeMovement(movement) });
+  },
+);
+
+const unassignSchema = z.object({
+  userId: z.string().min(1, 'Selecciona un usuario'),
+  productId: z.string().min(1, 'Selecciona un producto'),
+  quantity: z.coerce.number().positive('La cantidad debe ser mayor a 0'),
+  serialMac: z.string().optional().default(''),
+  variantName: z.string().optional().default(''),
+  condition: z.enum(['BUENO', 'DANADO', 'EXTRAVIADO']).default('BUENO'),
+  notes: z.string().optional().default(''),
+});
+
+router.post(
+  '/unassign',
+  requireAuth,
+  requirePermission('inventario.asignar', 'inventario.editar', 'inventario.crear'),
+  async (req: AuthRequest, res) => {
+    const tenantId = req.user!.tenantId;
+    const parsed = unassignSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+      return;
+    }
+
+    const { userId, productId, quantity, serialMac, variantName, condition, notes } = parsed.data;
+    const [targetUser, product, summaries] = await Promise.all([
+      prisma.user.findFirst({ where: { id: userId, tenantId }, select: { id: true, name: true } }),
+      prisma.inventoryProduct.findFirst({ where: { id: productId, tenantId } }),
+      computeBackpacks(tenantId, userId),
+    ]);
+
+    if (!targetUser || !product) {
+      res.status(404).json({ error: 'Usuario o producto no encontrado.' });
+      return;
+    }
+
+    const normVar = variantName.trim().toLowerCase();
+    const normSer = serialMac.trim().toLowerCase();
+    const heldItem = summaries[0]?.items.find(
+      (i) =>
+        i.productId === productId &&
+        i.variantName.trim().toLowerCase() === normVar &&
+        i.serialMac.trim().toLowerCase() === normSer,
+    );
+
+    if (!heldItem || heldItem.quantity < quantity) {
+      res.status(400).json({
+        error: `El usuario solo tiene ${heldItem?.quantity ?? 0} disponible(s) en su mochila.`,
+      });
+      return;
+    }
+
+    const returnToStock = condition === 'BUENO';
+    const unitCost = heldItem.unitCost || Number(product.purchasePrice) || 0;
+    const nextStock = returnToStock
+      ? Math.round((Number(product.stock) + quantity) * 100) / 100
+      : Number(product.stock);
+
+    let updatedVariants: any[] | null = null;
+    if (returnToStock && product.productType === 'EPP' && variantName.trim() && Array.isArray(product.variants)) {
+      updatedVariants = (product.variants as any[]).map((v) => {
+        if (String(v?.name || '').trim().toLowerCase() === normVar) {
+          return { ...v, qty: (Number(v.qty) || 0) + quantity };
+        }
+        return v;
+      });
+    }
+
+    const conditionLabel =
+      condition === 'BUENO'
+        ? 'Devuelto en buen estado al almacén'
+        : condition === 'DANADO'
+        ? 'Retirado por daño / defecto'
+        : 'Reportado como extraviado';
+
+    const movement = await prisma.$transaction(async (tx) => {
+      const created = await tx.inventoryMovement.create({
+        data: {
+          tenantId,
+          productId: product.id,
+          kind: returnToStock ? 'RETURN' : 'DAMAGED',
+          quantity,
+          unitCost,
+          totalCost: Math.round(quantity * unitCost * 100) / 100,
+          status: 'COMPLETADO',
+          staffName: targetUser.name,
+          serialMac: serialMac.trim(),
+          variantName: variantName.trim(),
+          notes: buildUidTag(
+            targetUser.id,
+            `${conditionLabel}${notes.trim() ? ` · ${notes.trim()}` : ''}`,
+          ),
+          occurredAt: new Date(),
+        },
+      });
+
+      if (returnToStock) {
+        await tx.inventoryProduct.update({
+          where: { id: product.id },
+          data: {
+            stock: nextStock,
+            status: computeStatus(nextStock, Number(product.minStock), product.status),
+            ...(updatedVariants ? { variants: updatedVariants } : {}),
+          },
+        });
+      }
+
+      return created;
+    });
+
+    res.status(201).json({ ok: true, movement: serializeMovement(movement) });
+  },
+);
+
+const transferSchema = z.object({
+  fromUserId: z.string().min(1, 'Selecciona el usuario origen'),
+  toUserId: z.string().min(1, 'Selecciona el usuario destino'),
+  productId: z.string().min(1, 'Selecciona un producto'),
+  quantity: z.coerce.number().positive('La cantidad debe ser mayor a 0'),
+  serialMac: z.string().optional().default(''),
+  variantName: z.string().optional().default(''),
+  notes: z.string().optional().default(''),
+});
+
+router.post(
+  '/transfer',
+  requireAuth,
+  requirePermission('inventario.asignar', 'inventario.editar', 'inventario.crear'),
+  async (req: AuthRequest, res) => {
+    const tenantId = req.user!.tenantId;
+    const parsed = transferSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+      return;
+    }
+
+    const { fromUserId, toUserId, productId, quantity, serialMac, variantName, notes } = parsed.data;
+    if (fromUserId === toUserId) {
+      res.status(400).json({ error: 'El usuario origen y destino deben ser distintos.' });
+      return;
+    }
+
+    const [fromUser, toUser, product, summaries] = await Promise.all([
+      prisma.user.findFirst({ where: { id: fromUserId, tenantId }, select: { id: true, name: true } }),
+      prisma.user.findFirst({ where: { id: toUserId, tenantId }, select: { id: true, name: true } }),
+      prisma.inventoryProduct.findFirst({ where: { id: productId, tenantId } }),
+      computeBackpacks(tenantId, fromUserId),
+    ]);
+
+    if (!fromUser || !toUser || !product) {
+      res.status(404).json({ error: 'Usuario o producto no encontrado.' });
+      return;
+    }
+
+    const normVar = variantName.trim().toLowerCase();
+    const normSer = serialMac.trim().toLowerCase();
+    const heldItem = summaries[0]?.items.find(
+      (i) =>
+        i.productId === productId &&
+        i.variantName.trim().toLowerCase() === normVar &&
+        i.serialMac.trim().toLowerCase() === normSer,
+    );
+
+    if (!heldItem || heldItem.quantity < quantity) {
+      res.status(400).json({
+        error: `${fromUser.name} solo tiene ${heldItem?.quantity ?? 0} disponible(s) en su mochila.`,
+      });
+      return;
+    }
+
+    const unitCost = heldItem.unitCost || Number(product.purchasePrice) || 0;
+    const totalCost = Math.round(quantity * unitCost * 100) / 100;
+    const now = new Date();
+    const extraNote = notes.trim() ? ` · ${notes.trim()}` : '';
+
+    await prisma.$transaction(async (tx) => {
+      await tx.inventoryMovement.create({
+        data: {
+          tenantId,
+          productId: product.id,
+          kind: 'RETURN',
+          quantity,
+          unitCost,
+          totalCost,
+          status: 'TRANSFERIDO',
+          staffName: fromUser.name,
+          serialMac: serialMac.trim(),
+          variantName: variantName.trim(),
+          notes: buildUidTag(
+            fromUser.id,
+            `[TRANSFER_OUT→${toUser.id}] Transferido a ${toUser.name}${extraNote}`,
+          ),
+          occurredAt: now,
+        },
+      });
+
+      await tx.inventoryMovement.create({
+        data: {
+          tenantId,
+          productId: product.id,
+          kind: 'ASSIGNMENT',
+          quantity,
+          unitCost,
+          totalCost,
+          status: 'EN_CUSTODIA',
+          staffName: toUser.name,
+          serialMac: serialMac.trim(),
+          variantName: variantName.trim(),
+          notes: buildUidTag(
+            toUser.id,
+            `[TRANSFER_IN←${fromUser.id}] Recibido desde ${fromUser.name}${extraNote}`,
+          ),
+          occurredAt: now,
+        },
+      });
+    });
+
+    res.status(201).json({ ok: true });
   },
 );
 

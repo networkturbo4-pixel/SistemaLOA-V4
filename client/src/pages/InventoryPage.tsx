@@ -6,6 +6,7 @@ import {
   Building2,
   History,
   ClipboardList,
+  ArrowRightLeft,
   Plus,
   Search,
   Loader2,
@@ -41,8 +42,9 @@ import { InventoryProductModal } from '../components/InventoryProductModal';
 import { InventoryCategoriesDrawer } from '../components/InventoryCategoriesDrawer';
 import { InventoryBarcodeTab } from '../components/InventoryBarcodeTab';
 import { InventoryHistoryTab } from '../components/InventoryHistoryTab';
+import { InventoryAssignTab } from '../components/InventoryAssignTab';
 
-type InventoryTab = 'catalog' | 'barcodes' | 'fixed-assets' | 'history' | 'requests';
+type InventoryTab = 'catalog' | 'barcodes' | 'assign' | 'fixed-assets' | 'history' | 'requests';
 
 const TABS: { id: InventoryTab; label: string; icon: typeof Boxes; description: string }[] = [
   {
@@ -56,6 +58,12 @@ const TABS: { id: InventoryTab; label: string; icon: typeof Boxes; description: 
     label: 'Código de barras',
     icon: Barcode,
     description: 'Generación, impresión y escaneo de etiquetas con código de barras.',
+  },
+  {
+    id: 'assign',
+    label: 'Asignar / Desasignar',
+    icon: ArrowRightLeft,
+    description: 'Asigna, devuelve o transfiere productos entre almacén y mochilas del personal.',
   },
   {
     id: 'fixed-assets',
@@ -1261,6 +1269,16 @@ export function InventoryPage() {
             transition={{ duration: 0.15 }}
           >
             <InventoryBarcodeTab />
+          </motion.div>
+        ) : activeTab === 'assign' ? (
+          <motion.div
+            key="assign"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.15 }}
+          >
+            <InventoryAssignTab />
           </motion.div>
         ) : activeTab === 'history' ? (
           <motion.div
