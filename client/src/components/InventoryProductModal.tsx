@@ -495,6 +495,72 @@ export function InventoryProductModal({
     });
   };
 
+  // Permitir pegar imágenes directamente desde el portapapeles (Ctrl + V)
+  useEffect(() => {
+    if (!open) return;
+
+    const readAndAppendImage = (file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const rawDataUrl = String(reader.result || '');
+        if (!rawDataUrl) return;
+
+        // Si pesa <= 1.2 MB, agregar directo
+        if (file.size <= 1.2 * 1024 * 1024) {
+          setPhotos((prev) => [...prev, rawDataUrl]);
+          showToast('Imagen pegada desde el portapapeles', 'success');
+          return;
+        }
+
+        // Si es grande (ej. captura/foto PNG de tienda), redimensionar a máx 1400px JPG
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 1400;
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            setPhotos((prev) => [...prev, rawDataUrl]);
+            showToast('Imagen pegada desde el portapapeles', 'success');
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL('image/jpeg', 0.85);
+          setPhotos((prev) => [...prev, compressed]);
+          showToast('Imagen pegada y optimizada desde el portapapeles', 'success');
+        };
+        img.onerror = () => {
+          showToast('No se pudo leer la imagen del portapapeles', 'error');
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items || items.length === 0) return;
+
+      const imageFiles: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) imageFiles.push(file);
+        }
+      }
+
+      if (imageFiles.length === 0) return;
+      e.preventDefault();
+      imageFiles.forEach(readAndAppendImage);
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [open, showToast]);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !code.trim()) {
@@ -1427,7 +1493,7 @@ export function InventoryProductModal({
                         </button>
                       </div>
                       <p className="text-[10.5px] text-[var(--loa-text-muted)]">
-                        Pega el link de una tienda (ej. Promelsa) para auto-rellenar nombre, marca, descripción y foto.
+                        Pega un link de tienda (ej. Promelsa) o una imagen copiada con <strong>Ctrl + V</strong>.
                       </p>
                     </div>
 
