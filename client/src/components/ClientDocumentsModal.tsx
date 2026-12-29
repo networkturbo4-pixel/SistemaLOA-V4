@@ -2,8 +2,6 @@ import { useEffect, useState, useCallback } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   X,
-  ReceiptText,
-  FileSignature,
   FileCheck2,
   ExternalLink,
   Copy,
@@ -166,14 +164,17 @@ export function ClientDocumentsModal({
   const mergedReceiptCfg: ReceiptConfig = {
     ...DEFAULT_RECEIPT_CONFIG,
     ...(receiptConfig || {}),
-    style: client.receiptStyle || receiptConfig?.style || 'minimal',
+    style: receiptConfig?.style || client.receiptStyle || 'minimal',
   };
 
   const mergedContractCfg: ContractConfig = {
     ...DEFAULT_CONTRACT_CONFIG,
     ...(contractConfig || {}),
-    style: client.contractStyle || contractConfig?.style || 'minimal',
+    style: contractConfig?.style || client.contractStyle || 'minimal',
   };
+
+  const docTitle =
+    tab === 'receipt' ? 'Recibo' : tab === 'contract' ? 'Contrato' : 'Acta';
 
   return (
     <AnimatePresence>
@@ -192,75 +193,45 @@ export function ClientDocumentsModal({
           className="w-full max-w-4xl max-h-[92dvh] rounded-2xl sm:rounded-[24px] bg-[var(--loa-bg)] border border-[var(--loa-border)] shadow-2xl flex flex-col overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header responsive */}
-          <div className="px-4 sm:px-6 py-3.5 bg-[var(--loa-surface)] border-b border-[var(--loa-border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="min-w-0">
-                <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)] truncate">
-                  Documentos · {client.name}
-                </h3>
-                <p className="text-[11.5px] text-[var(--loa-text-muted)] font-mono truncate">
-                  {client.docType}: {client.docNumber || '—'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="sm:hidden p-1.5 rounded-xl text-[var(--loa-text-muted)] hover:bg-[var(--loa-surface-hover)] cursor-pointer shrink-0"
-                aria-label="Cerrar"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--loa-surface-muted)]">
-              {(
-                [
-                  { key: 'receipt', label: 'Recibo', icon: ReceiptText },
-                  { key: 'contract', label: 'Contrato', icon: FileSignature },
-                  { key: 'act', label: 'Acta', icon: FileCheck2 },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => setTab(item.key)}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-medium cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[var(--loa-surface)] text-[var(--loa-text)] shadow-xs'
-                        : 'text-[var(--loa-text-muted)] hover:text-[var(--loa-text)]'
-                    }`}
-                  >
-                    <Icon size={14} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+          {/* Header limpio (sin pestañas de cambio) */}
+          <div className="px-4 sm:px-6 py-3.5 bg-[var(--loa-surface)] border-b border-[var(--loa-border)] flex items-center justify-between gap-3 shrink-0">
+            <div className="min-w-0">
+              <h3 className="text-[15.5px] font-semibold text-[var(--loa-text)] truncate">
+                {docTitle} · {client.name}
+              </h3>
+              <p className="text-[11.5px] text-[var(--loa-text-muted)] font-mono truncate">
+                {client.docType}: {client.docNumber || '—'}
+              </p>
             </div>
 
             <button
               type="button"
               onClick={onClose}
-              className="hidden sm:inline-flex p-1.5 rounded-xl text-[var(--loa-text-muted)] hover:bg-[var(--loa-surface-hover)] cursor-pointer shrink-0"
+              className="p-1.5 rounded-xl text-[var(--loa-text-muted)] hover:bg-[var(--loa-surface-hover)] cursor-pointer shrink-0"
               aria-label="Cerrar"
             >
               <X size={18} />
             </button>
           </div>
 
-          {/* Barra de vista pública */}
-          <div className="px-4 sm:px-6 py-2.5 bg-[var(--loa-surface-muted)]/50 border-b border-[var(--loa-border)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <span className="text-[11.5px] font-mono text-[var(--loa-text-secondary)] truncate max-w-full sm:max-w-[55%]">
-              {publicPath}
+          {/* Barra de acciones en una sola fila (sin URL) */}
+          <div className="px-4 sm:px-6 py-2.5 bg-[var(--loa-surface-muted)]/50 border-b border-[var(--loa-border)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
+            <span className="text-[12px] font-medium text-[var(--loa-text-secondary)] truncate min-w-0">
+              {tab === 'receipt'
+                ? activeReceipt
+                  ? `${activeReceipt.code} · ${activeReceipt.status}`
+                  : 'Vista previa del recibo actual'
+                : tab === 'contract'
+                ? 'Vista previa del contrato'
+                : activeAct
+                ? `${activeAct.code || 'ACTA'}`
+                : 'Sin actas registradas'}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] cursor-pointer whitespace-nowrap"
               >
                 {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
                 <span>{copied ? 'Copiado' : 'Copiar link'}</span>
@@ -269,7 +240,7 @@ export function ClientDocumentsModal({
                 href={publicPath}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)]"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] whitespace-nowrap"
               >
                 <ExternalLink size={13} />
                 <span>Vista pública</span>
@@ -277,11 +248,24 @@ export function ClientDocumentsModal({
               <button
                 type="button"
                 onClick={() => window.open(publicPath, '_blank', 'noopener,noreferrer')}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[12px] font-medium text-[var(--loa-text)] cursor-pointer whitespace-nowrap"
                 title="Abrir para imprimir"
               >
                 <Printer size={13} />
+                <span className="hidden sm:inline">Imprimir</span>
               </button>
+              {tab === 'receipt' && (
+                <button
+                  type="button"
+                  disabled={issuing}
+                  onClick={handleIssueReceipt}
+                  className={`py-1.5 px-3 text-[12px] whitespace-nowrap ${primaryBtn.className}`}
+                  style={primaryBtn.style}
+                >
+                  {issuing ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                  Emitir recibo
+                </button>
+              )}
             </div>
           </div>
 
@@ -293,23 +277,6 @@ export function ClientDocumentsModal({
               </div>
             ) : tab === 'receipt' ? (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium text-[var(--loa-text-secondary)]">
-                    {activeReceipt
-                      ? `Mostrando: ${activeReceipt.code} (${activeReceipt.status})`
-                      : 'Vista previa del recibo actual'}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={issuing}
-                    onClick={handleIssueReceipt}
-                    className={`py-1.5 px-3 text-[12.5px] ${primaryBtn.className}`}
-                    style={primaryBtn.style}
-                  >
-                    {issuing ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                    Emitir recibo
-                  </button>
-                </div>
 
                 <ReceiptPreview
                   config={mergedReceiptCfg}

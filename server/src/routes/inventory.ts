@@ -39,6 +39,7 @@ const productSchema = z.object({
     .object({
       unitSku: z.string().optional().default(''),
       allowDecimals: z.boolean().optional().default(false),
+      barcodes: z.array(z.string()).optional().default([]),
     })
     .optional()
     .default({}),

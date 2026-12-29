@@ -83,7 +83,7 @@ router.get('/receipt/:clientId', async (req, res) => {
 
   res.json({
     tenant: serializePublicTenant(client.tenant),
-    receiptConfig: { ...receiptConfig, style: client.receiptStyle || receiptConfig.style || 'minimal' },
+    receiptConfig: { ...receiptConfig, style: receiptConfig.style || client.receiptStyle || 'minimal' },
     client: {
       id: client.id,
       clientType: client.clientType,
@@ -130,7 +130,7 @@ router.get('/contract/:clientId', async (req, res) => {
 
   res.json({
     tenant: serializePublicTenant(client.tenant),
-    contractConfig: { ...contractConfig, style: client.contractStyle || contractConfig.style || 'minimal' },
+    contractConfig: { ...contractConfig, style: contractConfig.style || client.contractStyle || 'minimal' },
     client: {
       id: client.id,
       clientType: client.clientType,

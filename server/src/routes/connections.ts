@@ -116,8 +116,9 @@ router.post('/test-draft', requireAuth, requirePermission('api.gestionar'), asyn
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    const timeout = setTimeout(() => controller.abort(), 6000);
     const isOctuvia = /octuvia/i.test(provider) || /octuvia\.com/i.test(baseUrl);
+    const isFacturalo = /facturalo/i.test(provider) || /facturalo\.pe/i.test(baseUrl);
 
     if (isOctuvia) {
       if (!effectiveKey) {
@@ -144,6 +145,43 @@ router.post('/test-draft', requireAuth, requirePermission('api.gestionar'), asyn
       return;
     }
 
+    if (isFacturalo) {
+      if (!effectiveKey) {
+        clearTimeout(timeout);
+        res.status(400).json({ ok: false, status: 'Ingresa tu API Token (sk_test_ / sk_live_) de Facturalo.pe' });
+        return;
+      }
+      const base = baseUrl.replace(/\/+$/, '');
+      const rawToken = effectiveKey.replace(/^Bearer\s+/i, '');
+      // Facturalo.pe API v3 envía el token tal cual (sin Bearer)
+      const testPath = rawToken.startsWith('user_sk_') ? '/empresas' : '/consulta/ruc/20100047218';
+      const r = await fetch(`${base}${testPath}`, {
+        method: 'GET',
+        headers: {
+          Authorization: rawToken,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      const json = (await r.json().catch(() => ({}))) as any;
+      const ok = r.ok && json?.success !== false;
+      const envLabel = rawToken.startsWith('sk_live_')
+        ? 'Live'
+        : rawToken.startsWith('sk_test_')
+        ? 'Demo'
+        : rawToken.startsWith('user_sk_')
+        ? 'Cuenta'
+        : '';
+      const status = ok
+        ? `Conectado a Facturalo.pe${envLabel ? ` (${envLabel})` : ''} (HTTP ${r.status})`
+        : json?.message || (r.status === 401 || r.status === 403
+            ? `Token inválido o sin permiso (HTTP ${r.status})`
+            : `Error en Facturalo.pe (HTTP ${r.status})`);
+      res.json({ ok, httpStatus: r.status, status });
+      return;
+    }
+
     const r = await fetch(baseUrl, { method: 'HEAD', signal: controller.signal });
     clearTimeout(timeout);
     res.json({ ok: r.ok, httpStatus: r.status, status: `Respuesta HTTP ${r.status}` });
@@ -165,11 +203,15 @@ router.post('/:id/test', requireAuth, requirePermission('api.gestionar'), async 
   if (conn.baseUrl && /^https?:\/\//i.test(conn.baseUrl)) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
+      const timeout = setTimeout(() => controller.abort(), 6000);
       const isOctuvia =
         /octuvia/i.test(conn.provider) ||
         /octuvia/i.test(conn.name) ||
         /octuvia\.com/i.test(conn.baseUrl);
+      const isFacturalo =
+        /facturalo/i.test(conn.provider) ||
+        /facturalo/i.test(conn.name) ||
+        /facturalo\.pe/i.test(conn.baseUrl);
 
       let r: Response;
       if (isOctuvia && conn.apiKey) {
@@ -184,6 +226,36 @@ router.post('/:id/test', requireAuth, requirePermission('api.gestionar'), async 
           signal: controller.signal,
         });
         status = r.ok ? `Conectado (HTTP ${r.status})` : `Error de auth o API (HTTP ${r.status})`;
+      } else if (isFacturalo) {
+        if (!conn.apiKey) {
+          status = 'Falta API Token de Facturalo.pe (sk_test_ / sk_live_)';
+        } else {
+          const base = conn.baseUrl.replace(/\/+$/, '');
+          const rawToken = conn.apiKey.trim().replace(/^Bearer\s+/i, '');
+          const testPath = rawToken.startsWith('user_sk_') ? '/empresas' : '/consulta/ruc/20100047218';
+          r = await fetch(`${base}${testPath}`, {
+            method: 'GET',
+            headers: {
+              Authorization: rawToken,
+              Accept: 'application/json',
+            },
+            signal: controller.signal,
+          });
+          const json = (await r.json().catch(() => ({}))) as any;
+          const ok = r.ok && json?.success !== false;
+          const envLabel = rawToken.startsWith('sk_live_')
+            ? 'Live'
+            : rawToken.startsWith('sk_test_')
+            ? 'Demo'
+            : rawToken.startsWith('user_sk_')
+            ? 'Cuenta'
+            : '';
+          status = ok
+            ? `Conectado a Facturalo.pe${envLabel ? ` (${envLabel})` : ''} (HTTP ${r.status})`
+            : json?.message || (r.status === 401 || r.status === 403
+                ? `Token inválido o sin permiso (HTTP ${r.status})`
+                : `Error en Facturalo.pe (HTTP ${r.status})`);
+        }
       } else {
         r = await fetch(conn.baseUrl, { method: 'HEAD', signal: controller.signal });
         status = `Respuesta HTTP ${r.status}`;

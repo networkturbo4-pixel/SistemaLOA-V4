@@ -516,6 +516,7 @@ export interface InventoryVariantItem {
 export interface InventoryBulkConfig {
   unitSku?: string;
   allowDecimals?: boolean;
+  barcodes?: string[];
 }
 
 export interface InventoryExpiryConfig {
