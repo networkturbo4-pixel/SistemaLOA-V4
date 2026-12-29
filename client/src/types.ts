@@ -1,7 +1,7 @@
 export type Role = 'ADMIN' | 'MANAGER' | 'MEMBER';
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-export type NavPage = 'dashboard' | 'clients' | 'services' | 'installations' | 'inventory' | 'backpack' | 'network' | 'messages' | 'automation' | 'settings';
+export type NavPage = 'dashboard' | 'clients' | 'services' | 'installations' | 'inventory' | 'backpack' | 'network' | 'maps' | 'messages' | 'automation' | 'settings';
 
 export type ButtonStyleId = 'solid' | 'soft' | 'outline' | 'ghost' | 'pill' | 'elevated';
 export type ModalStyleId = 'minimal' | 'glass' | 'bordered' | 'centered-icon' | 'split' | 'dark-card';

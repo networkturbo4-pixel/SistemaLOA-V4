@@ -7,6 +7,7 @@ import {
   Boxes,
   Backpack,
   Router,
+  MapPin,
   FileCheck2,
   MessageSquare,
   Workflow,
@@ -441,6 +442,17 @@ export function Sidebar({
               show:
                 hasPermission('red.ver') ||
                 hasPermission('red.gestionar') ||
+                hasPermission('api.gestionar'),
+            },
+            {
+              key: 'maps',
+              label: 'Mapas',
+              icon: MapPin,
+              show:
+                hasPermission('red.ver') ||
+                hasPermission('red.gestionar') ||
+                hasPermission('clientes.ver') ||
+                hasPermission('actas.ver') ||
                 hasPermission('api.gestionar'),
             },
             { key: 'settings', label: 'Configuración', icon: Settings, show: canViewSettings },
