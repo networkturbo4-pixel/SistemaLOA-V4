@@ -2351,6 +2351,34 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                   type="button"
                   onClick={() =>
                     openCreateApi({
+                      name: 'MikroTik Core',
+                      provider: 'MikroTik',
+                      baseUrl: '192.168.88.1:8728',
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plug size={14} className="text-sky-500" />
+                  MikroTik
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCreateApi({
+                      name: 'SmartOLT (GPON / OLT)',
+                      provider: 'SmartOLT',
+                      baseUrl: 'https://tu-subdominio.smartolt.com/api',
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-xl border border-[var(--loa-border)] bg-[var(--loa-surface)] hover:bg-[var(--loa-surface-hover)] text-[13px] font-medium text-[var(--loa-text)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plug size={14} className="text-amber-500" />
+                  SmartOLT
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCreateApi({
                       name: 'Google Maps (Mapas y Places)',
                       provider: 'Google Maps',
                       baseUrl: 'https://maps.googleapis.com',
@@ -2836,12 +2864,18 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                       setCUrl('https://api.facturalo.pe/api/v3');
                     } else if (val === 'Google Maps') {
                       setCUrl('https://maps.googleapis.com');
+                    } else if (val === 'MikroTik') {
+                      setCUrl('192.168.88.1:8728');
+                    } else if (val === 'SmartOLT') {
+                      setCUrl('https://tu-subdominio.smartolt.com/api');
                     }
                   }}
                   options={[
                     { value: 'Octuvia', label: 'Octuvia (WhatsApp / IG / Messenger / TikTok)' },
                     { value: 'Facturalo.pe', label: 'Facturalo.pe (RENIEC / SUNAT)' },
                     { value: 'Google Maps', label: 'Google Maps (Mapas, Places y Geocoding)' },
+                    { value: 'MikroTik', label: 'MikroTik (RouterOS API)' },
+                    { value: 'SmartOLT', label: 'SmartOLT (OLT / GPON)' },
                     { value: 'WhatsApp API', label: 'WhatsApp API' },
                     { value: 'Stripe', label: 'Stripe' },
                     { value: 'SMTP', label: 'SMTP / Correo' },

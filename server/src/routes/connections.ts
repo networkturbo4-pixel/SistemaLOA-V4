@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { parseMikroTikConnection, testMikroTikConnection } from '../lib/mikrotik.js';
+import { testSmartOltConnection } from '../lib/smartolt.js';
 
 const router = Router();
 
@@ -136,6 +138,27 @@ router.post('/test-draft', requireAuth, requirePermission('api.gestionar'), asyn
     const isOctuvia = /octuvia/i.test(provider) || /octuvia\.com/i.test(baseUrl);
     const isFacturalo = /facturalo/i.test(provider) || /facturalo\.pe/i.test(baseUrl);
     const isGoogleMaps = /google/i.test(provider) || /maps\.googleapis\.com/i.test(baseUrl);
+    const isMikroTik = /mikrotik|routeros/i.test(provider);
+    const isSmartOlt = /smartolt/i.test(provider) || /smartolt\.com/i.test(baseUrl);
+
+    if (isMikroTik) {
+      clearTimeout(timeout);
+      const cfg = parseMikroTikConnection({ name: provider, baseUrl, apiKey: effectiveKey });
+      const result = await testMikroTikConnection(cfg);
+      res.json({ ok: result.success, status: result.message });
+      return;
+    }
+
+    if (isSmartOlt) {
+      clearTimeout(timeout);
+      try {
+        const result = await testSmartOltConnection(baseUrl, effectiveKey);
+        res.json({ ok: true, status: result.message });
+      } catch (err) {
+        res.json({ ok: false, status: err instanceof Error ? err.message : 'Error en SmartOLT' });
+      }
+      return;
+    }
 
     if (isGoogleMaps) {
       if (!effectiveKey) {
@@ -256,9 +279,25 @@ router.post('/:id/test', requireAuth, requirePermission('api.gestionar'), async 
         /google/i.test(conn.provider) ||
         /google maps/i.test(conn.name) ||
         /maps\.googleapis\.com/i.test(conn.baseUrl);
+      const isMikroTik = /mikrotik|routeros/i.test(conn.provider) || /mikrotik/i.test(conn.name);
+      const isSmartOlt =
+        /smartolt/i.test(conn.provider) ||
+        /smartolt/i.test(conn.name) ||
+        /smartolt\.com/i.test(conn.baseUrl);
 
       let r: Response;
-      if (isGoogleMaps) {
+      if (isMikroTik) {
+        const cfg = parseMikroTikConnection(conn);
+        const result = await testMikroTikConnection(cfg);
+        status = result.message;
+      } else if (isSmartOlt) {
+        try {
+          const result = await testSmartOltConnection(conn.baseUrl, conn.apiKey);
+          status = result.message;
+        } catch (err) {
+          status = err instanceof Error ? err.message : 'Error en SmartOLT';
+        }
+      } else if (isGoogleMaps) {
         if (!conn.apiKey) {
           status = 'Falta API Key de Google Maps';
         } else {
