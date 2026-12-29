@@ -11,6 +11,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const MAPS_DIR = path.resolve(__dirname, '../../data/maps');
 
+export interface NapSlot {
+  port: number;
+  name: string;
+  address: string;
+  phone: string;
+  startDate: string;
+  status?: 'active' | 'empty' | 'suspended';
+}
+
 export interface MapNode {
   id: string;
   name: string;
@@ -22,7 +31,9 @@ export interface MapNode {
   capacity?: string;
   status: 'active' | 'maintenance' | 'offline';
   notes?: string;
-  sourceRef?: string;
+  napThreads?: number;
+  napSlots?: NapSlot[];
+  photoUrl?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -48,17 +59,34 @@ export interface MapArea {
   strokeColor: string;
   fillOpacity: number;
   surfaceAreaKm2: number;
+  targetCustomers?: number;
   status: 'active' | 'expansion' | 'planned';
   notes?: string;
   createdAt: string;
 }
 
-interface TenantMapData {
-  tenantId: string;
+export interface MapProject {
+  id: string;
+  name: string;
+  district?: string;
+  description?: string;
+  color: string;
   nodes: MapNode[];
   lines: MapLine[];
   areas: MapArea[];
+  createdAt: string;
   updatedAt: string;
+}
+
+interface TenantMapStore {
+  tenantId: string;
+  activeMapId: string;
+  maps: MapProject[];
+  updatedAt: string;
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function getMapFile(tenantId: string): string {
@@ -66,29 +94,66 @@ function getMapFile(tenantId: string): string {
   return path.join(MAPS_DIR, `${safe}.json`);
 }
 
-function loadMapData(tenantId: string): TenantMapData {
+function loadStore(tenantId: string): TenantMapStore {
   const fp = getMapFile(tenantId);
   try {
     if (fs.existsSync(fp)) {
       const parsed = JSON.parse(fs.readFileSync(fp, 'utf-8'));
-      return {
-        tenantId,
-        nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
-        lines: Array.isArray(parsed.lines) ? parsed.lines : [],
-        areas: Array.isArray(parsed.areas) ? parsed.areas : [],
-        updatedAt: parsed.updatedAt || new Date().toISOString(),
+      if (Array.isArray(parsed.maps) && parsed.maps.length > 0) {
+        return {
+          tenantId,
+          activeMapId: parsed.activeMapId || parsed.maps[0].id,
+          maps: parsed.maps,
+          updatedAt: parsed.updatedAt || new Date().toISOString(),
+        };
+      }
+      // Migrate legacy single-map format cleanly
+      const legacyNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
+      const legacyLines = Array.isArray(parsed.lines) ? parsed.lines : [];
+      const legacyAreas = Array.isArray(parsed.areas) ? parsed.areas : [];
+      const now = new Date().toISOString();
+      const migrated: MapProject = {
+        id: 'map_default',
+        name: 'Mapa Principal',
+        district: 'Principal',
+        description: 'Red FTTH principal',
+        color: '#2563EB',
+        nodes: legacyNodes,
+        lines: legacyLines,
+        areas: legacyAreas,
+        createdAt: now,
+        updatedAt: now,
       };
+      return { tenantId, activeMapId: migrated.id, maps: [migrated], updatedAt: now };
     }
   } catch {
-    // return fresh map data
+    // fresh store
   }
-  return { tenantId, nodes: [], lines: [], areas: [], updatedAt: new Date().toISOString() };
+  const now = new Date().toISOString();
+  const initial: MapProject = {
+    id: makeId('map'),
+    name: 'Mapa Principal',
+    district: 'General',
+    description: 'Mapa inicial de red FTTH',
+    color: '#2563EB',
+    nodes: [],
+    lines: [],
+    areas: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  return { tenantId, activeMapId: initial.id, maps: [initial], updatedAt: now };
 }
 
-function saveMapData(data: TenantMapData): void {
+function saveStore(store: TenantMapStore): void {
   if (!fs.existsSync(MAPS_DIR)) fs.mkdirSync(MAPS_DIR, { recursive: true });
-  data.updatedAt = new Date().toISOString();
-  fs.writeFileSync(getMapFile(data.tenantId), JSON.stringify(data, null, 2), 'utf-8');
+  store.updatedAt = new Date().toISOString();
+  fs.writeFileSync(getMapFile(store.tenantId), JSON.stringify(store, null, 2), 'utf-8');
+}
+
+function getProject(store: TenantMapStore, mapId?: string): MapProject {
+  const id = mapId || store.activeMapId;
+  return store.maps.find((m) => m.id === id) || store.maps[0];
 }
 
 function parseCoords(raw?: string | null): { lat: number; lng: number } | null {
@@ -107,17 +172,13 @@ function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng:
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = toRad(b.lat - a.lat);
   const dLng = toRad(b.lng - a.lng);
-  const s1 = Math.sin(dLat / 2);
-  const s2 = Math.sin(dLng / 2);
-  const h = s1 * s1 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * s2 * s2;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
 function lineDistanceMeters(coords: { lat: number; lng: number }[]): number {
   let total = 0;
-  for (let i = 1; i < coords.length; i++) {
-    total += haversineMeters(coords[i - 1], coords[i]);
-  }
+  for (let i = 1; i < coords.length; i++) total += haversineMeters(coords[i - 1], coords[i]);
   return Math.round(total);
 }
 
@@ -131,12 +192,25 @@ function polygonAreaKm2(coords: { lat: number; lng: number }[]): number {
     const p2 = coords[(i + 1) % coords.length];
     total += toRad(p2.lng - p1.lng) * (2 + Math.sin(toRad(p1.lat)) + Math.sin(toRad(p2.lat)));
   }
-  const areaM2 = Math.abs((total * R * R) / 2);
-  return Math.round((areaM2 / 1_000_000) * 1000) / 1000;
+  return Math.round((Math.abs((total * R * R) / 2) / 1_000_000) * 1000) / 1000;
 }
 
-function makeId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+function projectStats(p: MapProject) {
+  const distM = p.lines.reduce((s, l) => s + (Number(l.distanceMeters) || 0), 0);
+  const areaKm2 = p.areas.reduce((s, a) => s + (Number(a.surfaceAreaKm2) || 0), 0);
+  return {
+    id: p.id,
+    name: p.name,
+    district: p.district || '',
+    description: p.description || '',
+    color: p.color || '#2563EB',
+    totalNodes: p.nodes.length,
+    totalLines: p.lines.length,
+    totalAreas: p.areas.length,
+    totalDistanceKm: Math.round((distM / 1000) * 100) / 100,
+    totalAreaKm2: Math.round(areaKm2 * 100) / 100,
+    updatedAt: p.updatedAt,
+  };
 }
 
 async function getTenantClientsWithGps(tenantId: string) {
@@ -160,23 +234,7 @@ async function getTenantClientsWithGps(tenantId: string) {
     },
   });
 
-  const out: {
-    id: string;
-    name: string;
-    docNumber: string;
-    address: string;
-    district: string;
-    status: string;
-    phone: string;
-    lat: number;
-    lng: number;
-    coords: string;
-    napBox: string;
-    port: string;
-    powerDbm: string;
-    actCode: string;
-  }[] = [];
-
+  const out: any[] = [];
   for (const c of clients) {
     const cd = c.contractData && typeof c.contractData === 'object' ? (c.contractData as Record<string, any>) : {};
     const latestAct = c.installationActs[0] || null;
@@ -209,51 +267,107 @@ router.get(
   requirePermission('red.ver', 'red.gestionar', 'clientes.ver', 'actas.ver', 'api.gestionar'),
   async (req: AuthRequest, res) => {
     const tenantId = req.user!.tenantId;
-    const data = loadMapData(tenantId);
-    const [clients, conns] = await Promise.all([
-      getTenantClientsWithGps(tenantId),
-      prisma.apiConnection.findMany({
-        where: { tenantId, isActive: true },
-        select: { id: true, name: true, provider: true, baseUrl: true, lastStatus: true },
-      }),
-    ]);
+    const requestedMapId = String(req.query.mapId || '').trim() || undefined;
+    const store = loadStore(tenantId);
+    const project = getProject(store, requestedMapId);
+    if (requestedMapId && store.maps.some((m) => m.id === requestedMapId)) {
+      store.activeMapId = requestedMapId;
+      saveStore(store);
+    }
 
-    const networkDevices = conns.filter((c) => {
-      const p = (c.provider || '').toLowerCase();
-      const n = (c.name || '').toLowerCase();
-      return p.includes('mikrotik') || n.includes('mikrotik') || p.includes('smartolt') || n.includes('smartolt');
-    });
-
-    const totalDistanceMeters = data.lines.reduce((s, l) => s + (Number(l.distanceMeters) || 0), 0);
-    const totalAreaKm2 = data.areas.reduce((s, a) => s + (Number(a.surfaceAreaKm2) || 0), 0);
+    const clients = await getTenantClientsWithGps(tenantId);
+    const ps = projectStats(project);
 
     res.json({
-      ...data,
+      activeMapId: project.id,
+      project: {
+        id: project.id,
+        name: project.name,
+        district: project.district || '',
+        description: project.description || '',
+        color: project.color || '#2563EB',
+      },
+      projects: store.maps.map(projectStats),
+      nodes: project.nodes,
+      lines: project.lines,
+      areas: project.areas,
       clients,
-      networkDevices,
       stats: {
-        totalNodes: data.nodes.length,
-        totalLines: data.lines.length,
-        totalAreas: data.areas.length,
-        totalDistanceKm: Math.round((totalDistanceMeters / 1000) * 100) / 100,
-        totalAreaKm2: Math.round(totalAreaKm2 * 100) / 100,
+        ...ps,
         clientsWithGps: clients.length,
       },
     });
   },
 );
 
+const projectSchema = z.object({
+  name: z.string().min(2, 'Nombre del mapa requerido'),
+  district: z.string().optional().default(''),
+  description: z.string().optional().default(''),
+  color: z.string().optional().default('#2563EB'),
+});
+
+router.post(
+  '/projects',
+  requireAuth,
+  requirePermission('red.ver', 'red.gestionar', 'api.gestionar'),
+  (req: AuthRequest, res) => {
+    const parsed = projectSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+      return;
+    }
+    const store = loadStore(req.user!.tenantId);
+    const now = new Date().toISOString();
+    const project: MapProject = {
+      id: makeId('map'),
+      ...parsed.data,
+      nodes: [],
+      lines: [],
+      areas: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.maps.push(project);
+    store.activeMapId = project.id;
+    saveStore(store);
+    res.status(201).json({ project: projectStats(project), projects: store.maps.map(projectStats) });
+  },
+);
+
+router.delete(
+  '/projects/:id',
+  requireAuth,
+  requirePermission('red.gestionar', 'api.gestionar'),
+  (req: AuthRequest, res) => {
+    const store = loadStore(req.user!.tenantId);
+    if (store.maps.length <= 1) {
+      res.status(400).json({ error: 'Debe existir al menos un mapa.' });
+      return;
+    }
+    store.maps = store.maps.filter((m) => m.id !== req.params.id);
+    if (!store.maps.some((m) => m.id === store.activeMapId)) {
+      store.activeMapId = store.maps[0].id;
+    }
+    saveStore(store);
+    res.json({ ok: true, activeMapId: store.activeMapId, projects: store.maps.map(projectStats) });
+  },
+);
+
 const nodeSchema = z.object({
+  mapId: z.string().optional(),
   name: z.string().min(1, 'Nombre requerido'),
   type: z.enum(['olt', 'nap', 'mikrotik', 'tower', 'switch', 'antenna', 'pole', 'customer', 'custom']).default('nap'),
-  color: z.string().default('#F08106'),
+  color: z.string().default('#2563EB'),
   lat: z.coerce.number().min(-90).max(90),
   lng: z.coerce.number().min(-180).max(180),
   address: z.string().optional().default(''),
   capacity: z.string().optional().default(''),
   status: z.enum(['active', 'maintenance', 'offline']).default('active'),
   notes: z.string().optional().default(''),
-  sourceRef: z.string().optional().default(''),
+  napThreads: z.coerce.number().int().optional(),
+  napSlots: z.array(z.any()).optional(),
+  photoUrl: z.string().optional().default(''),
 });
 
 router.post(
@@ -266,16 +380,14 @@ router.post(
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
       return;
     }
-    const data = loadMapData(req.user!.tenantId);
+    const store = loadStore(req.user!.tenantId);
+    const project = getProject(store, parsed.data.mapId);
     const now = new Date().toISOString();
-    const node: MapNode = {
-      id: makeId('node'),
-      ...parsed.data,
-      createdAt: now,
-      updatedAt: now,
-    };
-    data.nodes.push(node);
-    saveMapData(data);
+    const { mapId: _m, ...rest } = parsed.data;
+    const node: MapNode = { id: makeId('node'), ...rest, createdAt: now, updatedAt: now };
+    project.nodes.push(node);
+    project.updatedAt = now;
+    saveStore(store);
     res.status(201).json({ node });
   },
 );
@@ -285,18 +397,21 @@ router.delete(
   requireAuth,
   requirePermission('red.gestionar', 'api.gestionar'),
   (req: AuthRequest, res) => {
-    const data = loadMapData(req.user!.tenantId);
-    data.nodes = data.nodes.filter((n) => n.id !== req.params.id);
-    saveMapData(data);
+    const store = loadStore(req.user!.tenantId);
+    const project = getProject(store, String(req.query.mapId || '') || undefined);
+    project.nodes = project.nodes.filter((n) => n.id !== req.params.id);
+    project.updatedAt = new Date().toISOString();
+    saveStore(store);
     res.json({ ok: true });
   },
 );
 
 const lineSchema = z.object({
+  mapId: z.string().optional(),
   name: z.string().min(1, 'Nombre requerido'),
   type: z.enum(['trunk', 'distribution', 'drop', 'wireless_ptp', 'copper']).default('distribution'),
   coordinates: z.array(z.object({ lat: z.number(), lng: z.number() })).min(2),
-  color: z.string().default('#2563EB'),
+  color: z.string().default('#F08106'),
   width: z.coerce.number().min(1).max(12).default(3),
   cores: z.coerce.number().int().min(1).optional(),
   notes: z.string().optional().default(''),
@@ -312,15 +427,18 @@ router.post(
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
       return;
     }
-    const data = loadMapData(req.user!.tenantId);
+    const store = loadStore(req.user!.tenantId);
+    const project = getProject(store, parsed.data.mapId);
+    const { mapId: _m, ...rest } = parsed.data;
     const line: MapLine = {
       id: makeId('line'),
-      ...parsed.data,
+      ...rest,
       distanceMeters: lineDistanceMeters(parsed.data.coordinates),
       createdAt: new Date().toISOString(),
     };
-    data.lines.push(line);
-    saveMapData(data);
+    project.lines.push(line);
+    project.updatedAt = new Date().toISOString();
+    saveStore(store);
     res.status(201).json({ line });
   },
 );
@@ -330,19 +448,23 @@ router.delete(
   requireAuth,
   requirePermission('red.gestionar', 'api.gestionar'),
   (req: AuthRequest, res) => {
-    const data = loadMapData(req.user!.tenantId);
-    data.lines = data.lines.filter((l) => l.id !== req.params.id);
-    saveMapData(data);
+    const store = loadStore(req.user!.tenantId);
+    const project = getProject(store, String(req.query.mapId || '') || undefined);
+    project.lines = project.lines.filter((l) => l.id !== req.params.id);
+    project.updatedAt = new Date().toISOString();
+    saveStore(store);
     res.json({ ok: true });
   },
 );
 
 const areaSchema = z.object({
+  mapId: z.string().optional(),
   name: z.string().min(1, 'Nombre requerido'),
   coordinates: z.array(z.object({ lat: z.number(), lng: z.number() })).min(3),
-  fillColor: z.string().default('#10B981'),
-  strokeColor: z.string().default('#059669'),
-  fillOpacity: z.coerce.number().min(0.05).max(0.9).default(0.25),
+  fillColor: z.string().default('#2563EB'),
+  strokeColor: z.string().default('#2563EB'),
+  fillOpacity: z.coerce.number().min(0.05).max(0.9).default(0.2),
+  targetCustomers: z.coerce.number().int().min(0).optional(),
   status: z.enum(['active', 'expansion', 'planned']).default('active'),
   notes: z.string().optional().default(''),
 });
@@ -357,15 +479,18 @@ router.post(
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
       return;
     }
-    const data = loadMapData(req.user!.tenantId);
+    const store = loadStore(req.user!.tenantId);
+    const project = getProject(store, parsed.data.mapId);
+    const { mapId: _m, ...rest } = parsed.data;
     const area: MapArea = {
       id: makeId('area'),
-      ...parsed.data,
+      ...rest,
       surfaceAreaKm2: polygonAreaKm2(parsed.data.coordinates),
       createdAt: new Date().toISOString(),
     };
-    data.areas.push(area);
-    saveMapData(data);
+    project.areas.push(area);
+    project.updatedAt = new Date().toISOString();
+    saveStore(store);
     res.status(201).json({ area });
   },
 );
@@ -375,9 +500,11 @@ router.delete(
   requireAuth,
   requirePermission('red.gestionar', 'api.gestionar'),
   (req: AuthRequest, res) => {
-    const data = loadMapData(req.user!.tenantId);
-    data.areas = data.areas.filter((a) => a.id !== req.params.id);
-    saveMapData(data);
+    const store = loadStore(req.user!.tenantId);
+    const project = getProject(store, String(req.query.mapId || '') || undefined);
+    project.areas = project.areas.filter((a) => a.id !== req.params.id);
+    project.updatedAt = new Date().toISOString();
+    saveStore(store);
     res.json({ ok: true });
   },
 );
