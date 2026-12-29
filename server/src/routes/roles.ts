@@ -26,6 +26,8 @@ export const PERMISSION_CATALOG = [
   { key: 'inventario.asignar', module: 'Inventario', label: 'Asignar, desasignar y transferir productos a mochilas' },
   { key: 'mochila.ver', module: 'Mochila', label: 'Ver su propia mochila de productos' },
   { key: 'mochila.ver_todos', module: 'Mochila', label: 'Ver las mochilas de todos los usuarios del tenant' },
+  { key: 'red.ver', module: 'Red', label: 'Ver equipos MikroTik y SmartOLT' },
+  { key: 'red.gestionar', module: 'Red', label: 'Probar y consultar MikroTik y SmartOLT' },
   { key: 'mensajes.ver', module: 'Mensajes', label: 'Ver bandeja, cuentas y conversaciones' },
   { key: 'mensajes.enviar', module: 'Mensajes', label: 'Enviar mensajes, plantillas y multimedia' },
   { key: 'mensajes.gestionar', module: 'Mensajes', label: 'Gestionar plantillas, webhooks y publicaciones' },

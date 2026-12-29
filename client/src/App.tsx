@@ -13,6 +13,7 @@ import { ServicesPage } from './pages/ServicesPage';
 import { InstallationsPage } from './pages/InstallationsPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { BackpackPage } from './pages/BackpackPage';
+import { NetworkPage } from './pages/NetworkPage';
 import { MessagesPage } from './pages/MessagesPage';
 import { AutomationPage } from './pages/AutomationPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -252,6 +253,7 @@ export function App() {
                 {page === 'installations' && <InstallationsPage key={user.tenantId} />}
                 {page === 'inventory' && <InventoryPage key={user.tenantId} />}
                 {page === 'backpack' && <BackpackPage key={user.tenantId} />}
+                {page === 'network' && <NetworkPage key={user.tenantId} onNavigate={setPage} />}
                 {page === 'messages' && (
                   <MessagesPage
                     key={user.tenantId}

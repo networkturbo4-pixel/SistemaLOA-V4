@@ -27,6 +27,8 @@ export const ALL_SYSTEM_PERMISSIONS = [
   'inventario.asignar',
   'mochila.ver',
   'mochila.ver_todos',
+  'red.ver',
+  'red.gestionar',
   'mensajes.ver',
   'mensajes.enviar',
   'mensajes.gestionar',

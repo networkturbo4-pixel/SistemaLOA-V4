@@ -6,6 +6,7 @@ import {
   Package,
   Boxes,
   Backpack,
+  Router,
   FileCheck2,
   MessageSquare,
   Workflow,
@@ -432,6 +433,15 @@ export function Sidebar({
                 hasPermission('mochila.ver_todos') ||
                 hasPermission('inventario.ver') ||
                 hasPermission('inventario.asignar'),
+            },
+            {
+              key: 'network',
+              label: 'Red',
+              icon: Router,
+              show:
+                hasPermission('red.ver') ||
+                hasPermission('red.gestionar') ||
+                hasPermission('api.gestionar'),
             },
             { key: 'settings', label: 'Configuración', icon: Settings, show: canViewSettings },
           ] as const

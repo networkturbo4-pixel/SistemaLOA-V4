@@ -22,6 +22,7 @@ import facturaloRoutes from './routes/facturalo.js';
 import octuviaRoutes from './routes/octuvia.js';
 import publicDocsRoutes from './routes/publicDocs.js';
 import portalRoutes from './routes/portal.js';
+import networkRoutes from './routes/network.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,6 +83,7 @@ app.use('/api/facturalo', facturaloRoutes);
 app.use('/api/octuvia', octuviaRoutes);
 app.use('/api/public', publicDocsRoutes);
 app.use('/api/portal', portalRoutes);
+app.use('/api/network', networkRoutes);
 
 // En producción (VPS / cPanel), servir client/dist desde el mismo proceso Node.js
 const clientDistPath = path.resolve(__dirname, '../../client/dist');
