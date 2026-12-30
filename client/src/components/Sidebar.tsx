@@ -59,7 +59,7 @@ export function Sidebar({
 }: SidebarProps) {
   const { resolvedTheme } = useTheme();
   const { design, showToast, getButtonClasses } = useDesign();
-  const { refreshUser, hasPermission } = useAuth();
+  const { refreshUser, setSessionUser, hasPermission } = useAuth();
   const canViewSettings =
     hasPermission('config.ver') ||
     hasPermission('config.empresa') ||
@@ -140,19 +140,30 @@ export function Sidebar({
     }
   }, [profileDrawerOpen, user]);
 
+  const [switchingTenantId, setSwitchingTenantId] = useState<string | null>(null);
+
   const handleSwitchTenant = async (targetId: string) => {
-    if (targetId === user.tenantId) {
+    if (targetId === user.tenantId || switchingTenantId) {
       setTenantOpen(false);
       return;
     }
+    setSwitchingTenantId(targetId);
     try {
-      await apiRequest(`/tenants/switch/${targetId}`, { method: 'POST' });
-      await refreshUser();
+      const res = await apiRequest<{ user?: typeof user }>(`/tenants/switch/${targetId}`, {
+        method: 'POST',
+      });
+      if (res?.user) {
+        setSessionUser(res.user);
+      } else {
+        await refreshUser();
+      }
       setTenantOpen(false);
       setTenantModal(false);
       showToast('Tenant cambiado correctamente', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'No se pudo cambiar de tenant', 'error');
+    } finally {
+      setSwitchingTenantId(null);
     }
   };
 

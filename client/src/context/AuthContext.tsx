@@ -13,6 +13,7 @@ interface AuthContextValue {
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  setSessionUser: (nextUser: User) => void;
   checkHealth: () => Promise<void>;
 }
 
@@ -128,6 +129,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         register,
         logout,
         refreshUser,
+        setSessionUser: (nextUser: User) => {
+          setConnectionError(null);
+          setUser(nextUser);
+        },
         checkHealth,
       }}
     >

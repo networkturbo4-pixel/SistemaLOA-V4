@@ -66,6 +66,7 @@ router.get('/', requireAuth, async (req: AuthRequest, res) => {
           id: true,
           name: true,
           slug: true,
+          faviconUrl: true,
           logoUrl: true,
           logoDarkUrl: true,
           currency: true,
@@ -80,7 +81,13 @@ router.get('/', requireAuth, async (req: AuthRequest, res) => {
 
   res.json({
     activeTenantId: req.user!.tenantId,
-    tenants: memberships.map((m) => ({ ...m.tenant, myRole: m.role })),
+    tenants: memberships.map((m) => ({
+      ...m.tenant,
+      // Si ya tiene faviconUrl, omitir logoUrl/logoDarkUrl pesados para que el listado sea ligero
+      logoUrl: m.tenant.faviconUrl ? null : m.tenant.logoUrl,
+      logoDarkUrl: m.tenant.faviconUrl ? null : m.tenant.logoDarkUrl,
+      myRole: m.role,
+    })),
   });
 });
 
