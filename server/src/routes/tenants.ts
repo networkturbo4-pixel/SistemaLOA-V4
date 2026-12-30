@@ -25,12 +25,11 @@ function toSlug(value: string): string {
   return `${base || 'tenant'}-${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
-// Lista pública mínima de tenants activos (solo logos y nombres) para la pantalla de login
+// Lista pública mínima de tenants activos (solo logos y nombres, sin IDs internos) para la pantalla de login
 router.get('/public', async (_req, res) => {
   const tenants = await prisma.tenant.findMany({
     where: { isActive: true },
     select: {
-      id: true,
       name: true,
       slug: true,
       logoUrl: true,
@@ -42,11 +41,24 @@ router.get('/public', async (_req, res) => {
   res.json({ tenants });
 });
 
-// Lista los tenants disponibles para el usuario actual (por mismo correo)
+// Lista los tenants disponibles para el usuario actual (verificando mismo correo y misma credencial)
 router.get('/', requireAuth, async (req: AuthRequest, res) => {
-  const email = req.user!.email;
+  const currentUser = await prisma.user.findFirst({
+    where: { id: req.user!.userId, tenantId: req.user!.tenantId, isActive: true },
+    select: { email: true, passwordHash: true },
+  });
+  if (!currentUser) {
+    res.status(401).json({ error: 'Usuario no encontrado.' });
+    return;
+  }
+
   const memberships = await prisma.user.findMany({
-    where: { email, isActive: true, tenant: { isActive: true } },
+    where: {
+      email: currentUser.email,
+      passwordHash: currentUser.passwordHash,
+      isActive: true,
+      tenant: { isActive: true },
+    },
     select: {
       role: true,
       tenant: {
@@ -139,7 +151,7 @@ router.post('/', requireAuth, async (req: AuthRequest, res) => {
   res.status(201).json({ tenant: created.tenant });
 });
 
-// Edita el nombre / RUC de un tenant al que pertenece el usuario
+// Edita el nombre / RUC de un tenant al que pertenece el usuario (requiere rol ADMIN o permiso config.empresa)
 router.patch('/:tenantId', requireAuth, async (req: AuthRequest, res) => {
   const targetTenantId = String(req.params.tenantId);
   const parsed = z
@@ -154,11 +166,30 @@ router.patch('/:tenantId', requireAuth, async (req: AuthRequest, res) => {
     return;
   }
 
+  const currentUser = await prisma.user.findFirst({
+    where: { id: req.user!.userId, tenantId: req.user!.tenantId, isActive: true },
+    select: { email: true, passwordHash: true },
+  });
+  if (!currentUser) {
+    res.status(401).json({ error: 'Sesión inválida.' });
+    return;
+  }
+
   const membership = await prisma.user.findFirst({
-    where: { tenantId: targetTenantId, email: req.user!.email, isActive: true },
+    where: {
+      tenantId: targetTenantId,
+      email: currentUser.email,
+      passwordHash: currentUser.passwordHash,
+      isActive: true,
+    },
   });
   if (!membership) {
     res.status(403).json({ error: 'No tienes acceso para editar este tenant.' });
+    return;
+  }
+  const targetPerms = await getUserPermissions(membership.id, targetTenantId);
+  if (membership.role !== 'ADMIN' && !targetPerms.includes('config.empresa')) {
+    res.status(403).json({ error: 'No tienes permiso (config.empresa) para editar esta empresa.' });
     return;
   }
 
@@ -193,10 +224,20 @@ router.patch('/:tenantId', requireAuth, async (req: AuthRequest, res) => {
 // Cambia el tenant activo del usuario emitiendo una nueva cookie HttpOnly JWT
 router.post('/switch/:tenantId', requireAuth, async (req: AuthRequest, res) => {
   const targetTenantId = String(req.params.tenantId);
+  const currentUser = await prisma.user.findFirst({
+    where: { id: req.user!.userId, tenantId: req.user!.tenantId, isActive: true },
+    select: { email: true, passwordHash: true },
+  });
+  if (!currentUser) {
+    res.status(401).json({ error: 'Sesión inválida.' });
+    return;
+  }
+
   const membership = await prisma.user.findFirst({
     where: {
       tenantId: targetTenantId,
-      email: req.user!.email,
+      email: currentUser.email,
+      passwordHash: currentUser.passwordHash,
       isActive: true,
       tenant: { isActive: true },
     },

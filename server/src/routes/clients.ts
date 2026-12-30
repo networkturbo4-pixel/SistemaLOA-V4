@@ -54,34 +54,60 @@ router.get(
     const tenantId = req.user!.tenantId;
     const q = String(req.query.q ?? '').trim();
     const status = String(req.query.status ?? '').trim();
+    const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
+    const pageSize = Math.min(200, Math.max(10, Number.parseInt(String(req.query.pageSize ?? '100'), 10) || 100));
 
-    const clients = await prisma.client.findMany({
-      where: {
-        tenantId,
-        ...(status && status !== 'Todos' ? { status } : {}),
-        ...(q
-          ? {
-              OR: [
-                { name: { contains: q, mode: 'insensitive' } },
-                { docNumber: { contains: q, mode: 'insensitive' } },
-                { email: { contains: q, mode: 'insensitive' } },
-                { phonePrimary: { contains: q, mode: 'insensitive' } },
-                { address: { contains: q, mode: 'insensitive' } },
-                { city: { contains: q, mode: 'insensitive' } },
-              ],
-            }
-          : {}),
-      },
-      include: {
-        service: true,
-        _count: { select: { installationActs: true } },
-      },
-      orderBy: { createdAt: 'desc' },
+    const where = {
+      tenantId,
+      ...(status && status !== 'Todos' ? { status } : {}),
+      ...(q
+        ? {
+            OR: [
+              { name: { contains: q, mode: 'insensitive' as const } },
+              { docNumber: { contains: q, mode: 'insensitive' as const } },
+              { email: { contains: q, mode: 'insensitive' as const } },
+              { phonePrimary: { contains: q, mode: 'insensitive' as const } },
+              { address: { contains: q, mode: 'insensitive' as const } },
+              { city: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+
+    const [total, clients] = await Promise.all([
+      prisma.client.count({ where }),
+      prisma.client.findMany({
+        where,
+        include: {
+          service: true,
+          _count: { select: { installationActs: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+
+    res.json({
+      clients: clients.map(serializeClient),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
     });
-
-    res.json({ clients: clients.map(serializeClient) });
   },
 );
+
+router.post('/bulk-delete', requireAuth, requirePermission('clientes.eliminar'), async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown) => typeof x === 'string') : [];
+  if (ids.length === 0) {
+    res.status(400).json({ error: 'Selecciona al menos un cliente.' });
+    return;
+  }
+  const result = await prisma.client.deleteMany({ where: { tenantId, id: { in: ids } } });
+  res.json({ ok: true, deletedCount: result.count });
+});
 
 router.get('/:id', requireAuth, requirePermission('clientes.ver'), async (req: AuthRequest, res) => {
   const tenantId = req.user!.tenantId;
@@ -90,7 +116,20 @@ router.get('/:id', requireAuth, requirePermission('clientes.ver'), async (req: A
     where: { id, tenantId },
     include: {
       service: true,
-      installationActs: { orderBy: { createdAt: 'desc' } },
+      installationActs: {
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: {
+          id: true,
+          code: true,
+          gpsCoords: true,
+          installDate: true,
+          installAddress: true,
+          finalStatus: true,
+          actType: true,
+          createdAt: true,
+        },
+      },
     },
   });
   if (!client) {

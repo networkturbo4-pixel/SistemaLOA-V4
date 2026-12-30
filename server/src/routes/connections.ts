@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
 import { parseMikroTikConnection, testMikroTikConnection } from '../lib/mikrotik.js';
 import { testSmartOltConnection } from '../lib/smartolt.js';
+import { assertSafeUrl } from '../lib/productScraper.js';
 
 const router = Router();
 
@@ -33,7 +34,11 @@ function serializeConnection<T extends { apiKey: string; webhookSecret?: string 
   };
 }
 
-router.get('/google-maps-key', requireAuth, async (req: AuthRequest, res) => {
+router.get(
+  '/google-maps-key',
+  requireAuth,
+  requirePermission('clientes.ver', 'actas.ver', 'red.ver', 'config.ver', 'api.gestionar'),
+  async (req: AuthRequest, res) => {
   const tenantId = req.user!.tenantId;
   const conns = await prisma.apiConnection.findMany({
     where: { tenantId, isActive: true },
@@ -122,14 +127,38 @@ router.post('/test-draft', requireAuth, requirePermission('api.gestionar'), asyn
   if ((!effectiveKey || effectiveKey.includes('••••')) && connId) {
     const existing = await prisma.apiConnection.findFirst({
       where: { id: connId, tenantId: req.user!.tenantId },
-      select: { apiKey: true },
+      select: { apiKey: true, baseUrl: true },
     });
-    if (existing?.apiKey) effectiveKey = existing.apiKey;
+    // Nunca sustituir la llave guardada si el cliente cambió el host/baseUrl (evita exfiltración SSRF)
+    const savedNorm = (existing?.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+    const reqNorm = baseUrl.replace(/\/+$/, '').toLowerCase();
+    if (existing?.apiKey && savedNorm && savedNorm === reqNorm) {
+      effectiveKey = existing.apiKey;
+    } else if (existing?.apiKey && savedNorm !== reqNorm) {
+      res.status(400).json({
+        ok: false,
+        status: 'Si cambias la URL base debes volver a ingresar la API Key por seguridad.',
+      });
+      return;
+    }
   }
 
   if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
     res.status(400).json({ ok: false, status: 'URL base inválida o vacía' });
     return;
+  }
+
+  const isMikroTikCheck = /mikrotik|routeros/i.test(provider);
+  if (!isMikroTikCheck) {
+    try {
+      await assertSafeUrl(baseUrl);
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        status: err instanceof Error ? err.message : 'URL no permitida por seguridad.',
+      });
+      return;
+    }
   }
 
   try {

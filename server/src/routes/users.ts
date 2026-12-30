@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { invalidateAuthCache, requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -137,6 +137,11 @@ router.post('/', requireAuth, requirePermission('usuarios.crear'), async (req: A
     return;
   }
 
+  if (parsed.data.role === 'ADMIN' && req.user!.role !== 'ADMIN') {
+    res.status(403).json({ error: 'Solo un Administrador puede asignar el rol ADMIN.' });
+    return;
+  }
+
   if (parsed.data.roleId) {
     const validRole = await prisma.roleDefinition.findFirst({
       where: { id: parsed.data.roleId, tenantId },
@@ -144,6 +149,15 @@ router.post('/', requireAuth, requirePermission('usuarios.crear'), async (req: A
     if (!validRole) {
       res.status(400).json({ error: 'El rol seleccionado no pertenece a este tenant.' });
       return;
+    }
+    if (req.user!.role !== 'ADMIN') {
+      const callerPerms = req.user!.permissions || [];
+      const targetPerms = Array.isArray(validRole.permissions) ? validRole.permissions.map(String) : [];
+      const hasEscalation = targetPerms.some((p) => !callerPerms.includes(p));
+      if (hasEscalation) {
+        res.status(403).json({ error: 'No puedes asignar un rol con permisos superiores a los tuyos.' });
+        return;
+      }
     }
   }
 
@@ -196,6 +210,16 @@ router.patch('/:id', requireAuth, requirePermission('usuarios.editar'), async (r
     return;
   }
 
+  if (id === req.user!.userId && (parsed.data.role !== undefined || parsed.data.roleId !== undefined)) {
+    res.status(403).json({ error: 'No puedes modificar tu propio rol.' });
+    return;
+  }
+
+  if (parsed.data.role === 'ADMIN' && req.user!.role !== 'ADMIN') {
+    res.status(403).json({ error: 'Solo un Administrador puede asignar el rol ADMIN.' });
+    return;
+  }
+
   if (parsed.data.roleId) {
     const validRole = await prisma.roleDefinition.findFirst({
       where: { id: parsed.data.roleId, tenantId },
@@ -203,6 +227,15 @@ router.patch('/:id', requireAuth, requirePermission('usuarios.editar'), async (r
     if (!validRole) {
       res.status(400).json({ error: 'Rol inválido para este tenant.' });
       return;
+    }
+    if (req.user!.role !== 'ADMIN') {
+      const callerPerms = req.user!.permissions || [];
+      const targetPerms = Array.isArray(validRole.permissions) ? validRole.permissions.map(String) : [];
+      const hasEscalation = targetPerms.some((p) => !callerPerms.includes(p));
+      if (hasEscalation) {
+        res.status(403).json({ error: 'No puedes asignar un rol con permisos superiores a los tuyos.' });
+        return;
+      }
     }
   }
 
@@ -242,6 +275,8 @@ router.patch('/:id', requireAuth, requirePermission('usuarios.editar'), async (r
     return;
   }
 
+  invalidateAuthCache(tenantId, id);
+
   const user = await prisma.user.findFirst({
     where: { id, tenantId },
     select: userSelect,
@@ -258,6 +293,7 @@ router.delete('/:id', requireAuth, requirePermission('usuarios.eliminar'), async
     return;
   }
   await prisma.user.deleteMany({ where: { id, tenantId } });
+  invalidateAuthCache(tenantId, id);
   res.json({ ok: true });
 });
 

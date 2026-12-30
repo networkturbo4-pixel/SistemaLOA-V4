@@ -69,9 +69,14 @@ export function InventoryRequestsTab() {
   useEffect(() => {
     loadRequests(false);
     const es = new EventSource('/api/inventory/backpack/stream', { withCredentials: true });
-    const onUpdated = () => loadRequests(true);
+    let timer: number | null = null;
+    const onUpdated = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => loadRequests(true), 800);
+    };
     es.addEventListener('backpack-updated', onUpdated);
     return () => {
+      if (timer) window.clearTimeout(timer);
       es.removeEventListener('backpack-updated', onUpdated);
       es.close();
     };

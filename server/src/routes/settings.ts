@@ -8,7 +8,6 @@ const router = Router();
 const settingsSchema = z.object({
   name: z.string().min(2).optional(),
   tagline: z.string().optional(),
-  planName: z.string().optional(),
   theme: z.enum(['light', 'dark', 'system']).optional(),
   accentColor: z.string().optional(),
   designConfig: z.record(z.string(), z.any()).optional(),
@@ -53,6 +52,32 @@ const tenantSelect = {
   planName: true,
 };
 
+async function getOrCreateSettings(tenantId: string, tenantName?: string | null, planName?: string | null) {
+  const existing = await prisma.workspaceSettings.findUnique({ where: { tenantId } });
+  if (existing) return existing;
+  return prisma.workspaceSettings.create({
+    data: {
+      tenantId,
+      name: tenantName ?? 'LOA Workspace',
+      tagline: 'Sistema operativo empresarial',
+      planName: planName ?? 'Plan Básico',
+      theme: 'light',
+      accentColor: '#2563EB',
+    },
+  });
+}
+
+// Configuración visual ligera accesible a cualquier usuario autenticado (para arranque de la app sin 403)
+router.get('/boot', requireAuth, async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { id: true, name: true, slug: true, currency: true, planName: true },
+  });
+  const settings = await getOrCreateSettings(tenantId, tenant?.name, tenant?.planName);
+  res.json({ settings, tenant });
+});
+
 router.get('/', requireAuth, requirePermission('config.ver', 'config.empresa', 'config.personalizacion'), async (req: AuthRequest, res) => {
   const tenantId = req.user!.tenantId;
 
@@ -61,23 +86,12 @@ router.get('/', requireAuth, requirePermission('config.ver', 'config.empresa', '
     select: tenantSelect,
   });
 
-  const settings = await prisma.workspaceSettings.upsert({
-    where: { tenantId },
-    update: {},
-    create: {
-      tenantId,
-      name: tenant?.name ?? 'LOA Workspace',
-      tagline: 'Sistema operativo empresarial',
-      planName: tenant?.planName ?? 'Plan Básico',
-      theme: 'light',
-      accentColor: '#2563EB',
-    },
-  });
+  const settings = await getOrCreateSettings(tenantId, tenant?.name, tenant?.planName);
 
   res.json({ settings, tenant });
 });
 
-router.patch('/', requireAuth, requirePermission('config.personalizacion', 'clientes.editar'), async (req: AuthRequest, res) => {
+router.patch('/', requireAuth, requirePermission('config.personalizacion', 'config.empresa'), async (req: AuthRequest, res) => {
   const tenantId = req.user!.tenantId;
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -109,7 +123,7 @@ router.patch('/', requireAuth, requirePermission('config.personalizacion', 'clie
       tenantId,
       name: parsed.data.name ?? 'LOA Workspace',
       tagline: parsed.data.tagline ?? 'Sistema operativo empresarial',
-      planName: parsed.data.planName ?? 'Plan Básico',
+      planName: existing?.planName ?? 'Plan Básico',
       theme: parsed.data.theme ?? 'light',
       accentColor: parsed.data.accentColor ?? '#2563EB',
       receiptConfig: parsed.data.receiptConfig ?? {},
@@ -118,13 +132,10 @@ router.patch('/', requireAuth, requirePermission('config.personalizacion', 'clie
     },
   });
 
-  if (parsed.data.name || parsed.data.planName) {
+  if (parsed.data.name) {
     await prisma.tenant.update({
       where: { id: tenantId },
-      data: {
-        ...(parsed.data.name ? { name: parsed.data.name } : {}),
-        ...(parsed.data.planName ? { planName: parsed.data.planName } : {}),
-      },
+      data: { name: parsed.data.name },
     });
   }
 

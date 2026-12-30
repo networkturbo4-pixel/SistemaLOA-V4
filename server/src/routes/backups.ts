@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prisma } from '../lib/prisma.js';
-import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { isPlatformSuperAdmin, requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+
+let updateInProgress = false;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -71,7 +73,11 @@ router.get('/', requireAuth, requirePermission('backups.gestionar'), async (req:
   });
 });
 
-router.post('/check-update', requireAuth, requirePermission('backups.gestionar'), async (_req: AuthRequest, res) => {
+router.post('/check-update', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
+  if (!(await isPlatformSuperAdmin(req))) {
+    res.status(403).json({ error: 'Solo el Super Administrador de la plataforma puede consultar actualizaciones del servidor.' });
+    return;
+  }
   const { repo, branch, token } = getUpdateConfig();
   const localCommit = getLocalCommit();
 
@@ -136,7 +142,16 @@ router.post('/check-update', requireAuth, requirePermission('backups.gestionar')
   }
 });
 
-router.post('/apply-update', requireAuth, requirePermission('backups.gestionar'), async (_req: AuthRequest, res) => {
+router.post('/apply-update', requireAuth, requirePermission('backups.gestionar'), async (req: AuthRequest, res) => {
+  if (!(await isPlatformSuperAdmin(req))) {
+    res.status(403).json({ error: 'Solo el Super Administrador de la plataforma puede actualizar el servidor.' });
+    return;
+  }
+  if (updateInProgress) {
+    res.status(409).json({ error: 'Ya hay una actualización en curso. Espera a que termine.' });
+    return;
+  }
+
   const { branch } = getUpdateConfig();
   const scriptPath = path.join(REPO_ROOT, 'scripts', 'update-production.sh');
 
@@ -145,6 +160,7 @@ router.post('/apply-update', requireAuth, requirePermission('backups.gestionar')
     return;
   }
 
+  updateInProgress = true;
   execFile(
     'bash',
     [scriptPath],
@@ -155,9 +171,10 @@ router.post('/apply-update', requireAuth, requirePermission('backups.gestionar')
       maxBuffer: 4 * 1024 * 1024,
     },
     (err, stdout, stderr) => {
+      updateInProgress = false;
       if (err) {
         res.status(500).json({
-          error: `Error al aplicar actualización: ${err.message}`,
+          error: 'Error al aplicar la actualización en el servidor.',
           output: `${stdout}\n${stderr}`.trim().slice(-2000),
         });
         return;

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { invalidateAuthCache, requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -143,6 +143,7 @@ router.patch('/:id', requireAuth, requirePermission('roles.gestionar'), async (r
     include: { _count: { select: { users: true } } },
   });
 
+  invalidateAuthCache(tenantId);
   res.json({ role });
 });
 
@@ -168,6 +169,7 @@ router.delete('/:id', requireAuth, requirePermission('roles.gestionar'), async (
   }
 
   await prisma.roleDefinition.delete({ where: { id } });
+  invalidateAuthCache(tenantId);
   res.json({ ok: true });
 });
 

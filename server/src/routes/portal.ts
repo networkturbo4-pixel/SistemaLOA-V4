@@ -1,31 +1,17 @@
 import { Router } from 'express';
-import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
+import { signPortalToken, verifyPortalToken } from '../lib/auth.js';
+import { rateLimit } from '../middleware/security.js';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'loa-v4-dev-secret-change-in-production';
 
-interface ClientPortalPayload {
-  kind: 'CLIENT';
-  clientId: string;
-  tenantId: string;
-  docNumber: string;
-}
-
-function signClientToken(payload: ClientPortalPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
-}
-
-function verifyClientToken(token: string): ClientPortalPayload | null {
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as Partial<ClientPortalPayload>;
-    if (decoded?.kind !== 'CLIENT' || !decoded.clientId || !decoded.tenantId) return null;
-    return decoded as ClientPortalPayload;
-  } catch {
-    return null;
-  }
-}
+const portalLoginLimit = rateLimit({
+  windowMs: 5 * 60_000,
+  max: 10,
+  keyPrefix: 'portal-login',
+  message: 'Demasiados intentos en el portal. Espera unos minutos e intenta nuevamente.',
+});
 
 async function buildPortalPayload(clientId: string) {
   const client = await prisma.client.findUnique({
@@ -35,8 +21,20 @@ async function buildPortalPayload(clientId: string) {
       service: true,
       installationActs: {
         orderBy: { createdAt: 'desc' },
-        include: {
-          service: true,
+        take: 20,
+        select: {
+          id: true,
+          code: true,
+          installDate: true,
+          startTime: true,
+          endTime: true,
+          installAddress: true,
+          district: true,
+          finalStatus: true,
+          actType: true,
+          notes: true,
+          createdAt: true,
+          service: { select: { id: true, name: true, price: true, currency: true, downloadSpeed: true, uploadSpeed: true } },
           assignedTech: { select: { name: true } },
           responsibleTech: { select: { name: true } },
         },
@@ -51,6 +49,7 @@ async function buildPortalPayload(clientId: string) {
     const rows = await prisma.receipt.findMany({
       where: { clientId: client.id, tenantId: client.tenantId },
       orderBy: { issueDate: 'desc' },
+      take: 24,
     });
     receipts = rows.map((r) => ({ ...r, amount: Number(r.amount) }));
   } catch {
@@ -79,18 +78,31 @@ async function buildPortalPayload(clientId: string) {
       }
     : null;
 
+  // Lista blanca estricta: nunca exponer wifiPassword, vlanPppoe, firmas ni evidencias crudas en el payload del portal
   const acts = client.installationActs.map((a) => ({
-    ...a,
+    id: a.id,
+    code: a.code,
+    installDate: a.installDate,
+    startTime: a.startTime,
+    endTime: a.endTime,
+    installAddress: a.installAddress,
+    district: a.district,
+    finalStatus: a.finalStatus,
+    actType: a.actType,
+    notes: a.notes,
+    createdAt: a.createdAt,
+    assignedTech: a.assignedTech,
+    responsibleTech: a.responsibleTech,
     service: a.service
       ? {
           ...a.service,
           price: Number(a.service.price),
-          features: Array.isArray(a.service.features) ? a.service.features : [],
+          features: [],
         }
       : null,
-    equipments: Array.isArray(a.equipments) ? a.equipments : [],
-    materials: Array.isArray(a.materials) ? a.materials : [],
-    evidences: Array.isArray(a.evidences) ? a.evidences : [],
+    equipments: [],
+    materials: [],
+    evidences: [],
   }));
 
   const receiptConfig = (client.tenant.settings?.receiptConfig as Record<string, any>) || {};
@@ -129,36 +141,54 @@ async function buildPortalPayload(clientId: string) {
 
 const portalLoginSchema = z.object({
   documentNumber: z.string().trim().min(6, 'Ingresa tu número de DNI o CE válido').max(20),
+  phoneLast4: z
+    .string()
+    .trim()
+    .regex(/^\d{4}$/, 'Ingresa los últimos 4 dígitos de tu celular registrado'),
+  tenantSlug: z.string().trim().optional(),
 });
 
-// Iniciar sesión al Portal del Cliente usando únicamente DNI o CE
-router.post('/login', async (req, res) => {
+function digitsOnly(v?: string | null): string {
+  return String(v || '').replace(/\D/g, '');
+}
+
+// Iniciar sesión al Portal del Cliente con DNI/CE + últimos 4 dígitos del teléfono registrado
+router.post('/login', portalLoginLimit, async (req, res) => {
   const parsed = portalLoginSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Documento inválido' });
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
     return;
   }
 
   const doc = parsed.data.documentNumber.trim();
+  const last4 = parsed.data.phoneLast4.trim();
 
-  const client = await prisma.client.findFirst({
+  const candidates = await prisma.client.findMany({
     where: {
       docType: { in: ['DNI', 'CE'] },
       docNumber: { equals: doc, mode: 'insensitive' },
-      tenant: { isActive: true },
+      tenant: parsed.data.tenantSlug
+        ? { slug: parsed.data.tenantSlug.toLowerCase(), isActive: true }
+        : { isActive: true },
     },
-    select: { id: true, tenantId: true, docNumber: true },
+    select: { id: true, tenantId: true, docNumber: true, phonePrimary: true, phoneSecondary: true },
+    take: 5,
+  });
+
+  const client = candidates.find((c) => {
+    const p1 = digitsOnly(c.phonePrimary);
+    const p2 = digitsOnly(c.phoneSecondary);
+    return (p1.length >= 4 && p1.endsWith(last4)) || (p2.length >= 4 && p2.endsWith(last4));
   });
 
   if (!client) {
     res.status(401).json({
-      error: 'No encontramos un cliente registrado con ese DNI o CE.',
+      error: 'Documento o últimos 4 dígitos de celular incorrectos.',
     });
     return;
   }
 
-  const token = signClientToken({
-    kind: 'CLIENT',
+  const token = signPortalToken({
     clientId: client.id,
     tenantId: client.tenantId,
     docNumber: client.docNumber,
@@ -188,7 +218,7 @@ router.get('/me', async (req, res) => {
     return;
   }
 
-  const decoded = verifyClientToken(token);
+  const decoded = verifyPortalToken(token);
   if (!decoded) {
     res.clearCookie('loa_client_token');
     res.json({ client: null });

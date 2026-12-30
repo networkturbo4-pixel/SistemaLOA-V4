@@ -94,18 +94,25 @@ function getMapFile(tenantId: string): string {
   return path.join(MAPS_DIR, `${safe}.json`);
 }
 
+const mapStoreCache = new Map<string, TenantMapStore>();
+
 function loadStore(tenantId: string): TenantMapStore {
+  const cached = mapStoreCache.get(tenantId);
+  if (cached) return cached;
+
   const fp = getMapFile(tenantId);
   try {
     if (fs.existsSync(fp)) {
       const parsed = JSON.parse(fs.readFileSync(fp, 'utf-8'));
       if (Array.isArray(parsed.maps) && parsed.maps.length > 0) {
-        return {
+        const store: TenantMapStore = {
           tenantId,
           activeMapId: parsed.activeMapId || parsed.maps[0].id,
           maps: parsed.maps,
           updatedAt: parsed.updatedAt || new Date().toISOString(),
         };
+        mapStoreCache.set(tenantId, store);
+        return store;
       }
       // Migrate legacy single-map format cleanly
       const legacyNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
@@ -124,7 +131,9 @@ function loadStore(tenantId: string): TenantMapStore {
         createdAt: now,
         updatedAt: now,
       };
-      return { tenantId, activeMapId: migrated.id, maps: [migrated], updatedAt: now };
+      const store: TenantMapStore = { tenantId, activeMapId: migrated.id, maps: [migrated], updatedAt: now };
+      mapStoreCache.set(tenantId, store);
+      return store;
     }
   } catch {
     // fresh store
@@ -142,13 +151,20 @@ function loadStore(tenantId: string): TenantMapStore {
     createdAt: now,
     updatedAt: now,
   };
-  return { tenantId, activeMapId: initial.id, maps: [initial], updatedAt: now };
+  const store: TenantMapStore = { tenantId, activeMapId: initial.id, maps: [initial], updatedAt: now };
+  mapStoreCache.set(tenantId, store);
+  return store;
 }
 
 function saveStore(store: TenantMapStore): void {
-  if (!fs.existsSync(MAPS_DIR)) fs.mkdirSync(MAPS_DIR, { recursive: true });
   store.updatedAt = new Date().toISOString();
-  fs.writeFileSync(getMapFile(store.tenantId), JSON.stringify(store, null, 2), 'utf-8');
+  mapStoreCache.set(store.tenantId, store);
+  const fp = getMapFile(store.tenantId);
+  const payload = JSON.stringify(store);
+  void fs.promises
+    .mkdir(MAPS_DIR, { recursive: true })
+    .then(() => fs.promises.writeFile(fp, payload, 'utf-8'))
+    .catch((err) => console.error('[maps] Error guardando mapa:', err));
 }
 
 function getProject(store: TenantMapStore, mapId?: string): MapProject {

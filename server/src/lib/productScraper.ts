@@ -16,25 +16,40 @@ export interface ScrapedProductResult {
 }
 
 function isPrivateIp(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const parts = ip.split('.').map(Number);
+  let normalized = ip.trim().toLowerCase();
+  // Normalizar IPv4 mapeado en IPv6 (ej. ::ffff:127.0.0.1 o ::ffff:7f00:1)
+  if (normalized.startsWith('::ffff:')) {
+    const mapped = normalized.slice(7);
+    if (net.isIPv4(mapped)) {
+      normalized = mapped;
+    } else if (/^[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(mapped)) {
+      const [hi, lo] = mapped.split(':').map((h) => parseInt(h, 16));
+      normalized = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+    }
+  }
+
+  if (net.isIPv4(normalized)) {
+    const parts = normalized.split('.').map(Number);
     if (parts[0] === 10 || parts[0] === 127 || parts[0] === 0) return true;
     if (parts[0] === 169 && parts[1] === 254) return true;
     if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
     if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true; // CGNAT 100.64/10
+    if (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19)) return true; // Benchmark 198.18/15
+    if (parts[0] >= 224) return true; // Multicast + reserved (224/4, 240/4)
     return false;
   }
-  const lower = ip.toLowerCase();
   return (
-    lower === '::1' ||
-    lower === '::' ||
-    lower.startsWith('fe80:') ||
-    lower.startsWith('fc') ||
-    lower.startsWith('fd')
+    normalized === '::1' ||
+    normalized === '::' ||
+    normalized.startsWith('fe80:') ||
+    normalized.startsWith('fc') ||
+    normalized.startsWith('fd') ||
+    normalized.startsWith('ff')
   );
 }
 
-async function assertSafeUrl(rawUrl: string): Promise<URL> {
+export async function assertSafeUrl(rawUrl: string): Promise<URL> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -137,45 +152,85 @@ function mapCurrency(raw?: string | null): 'PEN' | 'USD' | 'EUR' | undefined {
 }
 
 export async function scrapeProductUrl(rawUrl: string): Promise<ScrapedProductResult> {
-  const parsed = await assertSafeUrl(rawUrl.trim());
-  const sourceDomain = parsed.hostname.replace(/^www\./i, '');
+  let currentUrl = await assertSafeUrl(rawUrl.trim());
+  const sourceDomain = currentUrl.hostname.replace(/^www\./i, '');
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
 
   let response: Response;
+  let html = '';
   try {
-    response = await fetch(parsed.href, {
-      method: 'GET',
-      redirect: 'follow',
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,image/*,*/*;q=0.8',
-        'Accept-Language': 'es-PE,es;q=0.9,en;q=0.8',
-      },
-      signal: controller.signal,
-    });
+    // Validar cada salto de redirección manualmente (máx 3) para impedir SSRF por 302
+    let hops = 0;
+    while (true) {
+      response = await fetch(currentUrl.href, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,image/*,*/*;q=0.8',
+          'Accept-Language': 'es-PE,es;q=0.9,en;q=0.8',
+        },
+        signal: controller.signal,
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location || hops >= 3) {
+          throw new Error('Demasiadas redirecciones al leer la URL.');
+        }
+        hops += 1;
+        const nextUrl = new URL(location, currentUrl.href);
+        currentUrl = await assertSafeUrl(nextUrl.href);
+        continue;
+      }
+      break;
+    }
+
+    if (!response.ok) {
+      throw new Error(`El sitio respondió con HTTP ${response.status}.`);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.startsWith('image/')) {
+      return {
+        kind: 'image',
+        url: currentUrl.href,
+        sourceDomain,
+        images: [currentUrl.href],
+      };
+    }
+
+    // Leer cuerpo con límite de 2 MB dentro del mismo timeout
+    const MAX_BYTES = 2 * 1024 * 1024;
+    const reader = response.body?.getReader();
+    if (reader) {
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > MAX_BYTES) {
+            chunks.push(value.subarray(0, Math.max(0, value.byteLength - (total - MAX_BYTES))));
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          chunks.push(value);
+        }
+      }
+      html = Buffer.concat(chunks).toString('utf8');
+    } else {
+      html = (await response.text()).slice(0, MAX_BYTES);
+    }
   } finally {
     clearTimeout(timeout);
   }
 
-  if (!response.ok) {
-    throw new Error(`El sitio respondió con HTTP ${response.status}.`);
-  }
-
-  const contentType = (response.headers.get('content-type') || '').toLowerCase();
-  if (contentType.startsWith('image/')) {
-    return {
-      kind: 'image',
-      url: response.url || parsed.href,
-      sourceDomain,
-      images: [response.url || parsed.href],
-    };
-  }
-
-  const html = await response.text();
-  const baseUrl = response.url || parsed.href;
+  const baseUrl = currentUrl.href;
   const ldProducts = extractJsonLdProducts(html);
   const ld = ldProducts[0] || null;
 

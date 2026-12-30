@@ -20,6 +20,8 @@ import {
   Sticker,
 } from 'lucide-react';
 
+import { useDesign } from '../../context/DesignContext';
+
 export type ChatComposerMode = 'bot' | 'user';
 
 interface ChatComposerProps {
@@ -45,6 +47,7 @@ export function ChatComposer({
   onSendAudio,
   onSendLocation,
 }: ChatComposerProps) {
+  const { showToast } = useDesign();
   const [attachOpen, setAttachOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [locationModal, setLocationModal] = useState(false);
@@ -134,7 +137,7 @@ export function ChatComposer({
   const startRecording = async () => {
     if (isBotLocked || busy || recording) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      alert('Tu navegador no soporta grabación de audio.');
+      showToast('Tu navegador no soporta grabación de audio.', 'warning');
       return;
     }
     try {

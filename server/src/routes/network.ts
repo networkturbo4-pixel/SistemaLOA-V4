@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { rateLimit } from '../middleware/security.js';
 import {
   parseMikroTikConnection,
   queryMikroTikRows,
@@ -42,17 +44,50 @@ router.get(
   },
 );
 
+const webhookLimit = rateLimit({
+  windowMs: 60_000,
+  max: 60,
+  keyPrefix: 'smartolt-webhook',
+});
+
 // Webhook público de SmartOLT (eventos ONU / PON en tiempo real)
-router.post('/smartolt/webhook/:tenantSlug', async (req, res) => {
+router.post('/smartolt/webhook/:tenantSlug', webhookLimit, async (req, res) => {
   const slug = String(req.params.tenantSlug || '').trim();
-  const tenant = await prisma.tenant.findFirst({ where: { slug }, select: { id: true, name: true } });
+  const tenant = await prisma.tenant.findFirst({ where: { slug, isActive: true }, select: { id: true, name: true } });
   if (!tenant) {
     res.status(404).json({ error: 'Tenant no encontrado.' });
     return;
   }
 
+  // Verificar token de webhook si la conexión SmartOLT del tenant tiene webhookSecret configurado
+  const smartConns = await prisma.apiConnection.findMany({
+    where: { tenantId: tenant.id, isActive: true },
+    select: { provider: true, name: true, baseUrl: true, webhookSecret: true },
+  });
+  const smartConn = smartConns.find((c) => {
+    const p = (c.provider || '').toLowerCase();
+    const n = (c.name || '').toLowerCase();
+    const b = (c.baseUrl || '').toLowerCase();
+    return p.includes('smartolt') || n.includes('smartolt') || b.includes('smartolt');
+  });
+  const expectedSecret = (smartConn?.webhookSecret || '').trim();
+  if (expectedSecret) {
+    const provided = String(
+      req.header('x-webhook-token') ||
+        req.header('x-smartolt-token') ||
+        req.query.token ||
+        '',
+    ).trim();
+    const a = Buffer.from(expectedSecret, 'utf8');
+    const b = Buffer.from(provided, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ error: 'Token de webhook inválido.' });
+      return;
+    }
+  }
+
   const body = (req.body || {}) as Record<string, any>;
-  const rawType = String(body.event || body.type || body.action || 'smartolt.event');
+  const rawType = String(body.event || body.type || body.action || 'smartolt.event').slice(0, 120);
   const low = rawType.toLowerCase();
   const severity: 'info' | 'warning' | 'danger' | 'success' =
     low.includes('outage') || low.includes('los') || low.includes('offline') || low.includes('down')
@@ -63,13 +98,14 @@ router.post('/smartolt/webhook/:tenantSlug', async (req, res) => {
       ? 'success'
       : 'info';
 
-  const title =
+  const title = String(
     body.title ||
-    (low.includes('outage')
-      ? 'Corte / Evento PON en SmartOLT'
-      : low.includes('onu')
-      ? `Evento ONU: ${rawType}`
-      : `SmartOLT: ${rawType}`);
+      (low.includes('outage')
+        ? 'Corte / Evento PON en SmartOLT'
+        : low.includes('onu')
+        ? `Evento ONU: ${rawType}`
+        : `SmartOLT: ${rawType}`),
+  ).slice(0, 180);
 
   const details = [
     body.onu_name || body.name || body.sn || body.unique_external_id,
@@ -79,16 +115,26 @@ router.post('/smartolt/webhook/:tenantSlug', async (req, res) => {
     body.signal_1310 || body.rx_power,
   ]
     .filter(Boolean)
+    .map((v) => String(v).slice(0, 80))
     .join(' · ');
+
+  // Guardar solo campos acotados en memoria (evita DoS de RAM con payloads grandes)
+  const safePayload = {
+    event: rawType,
+    sn: body.sn ? String(body.sn).slice(0, 64) : undefined,
+    onu_name: body.onu_name ? String(body.onu_name).slice(0, 120) : undefined,
+    status: body.status ? String(body.status).slice(0, 64) : undefined,
+    olt: body.olt_name || body.olt ? String(body.olt_name || body.olt).slice(0, 80) : undefined,
+  };
 
   const saved = emitNetworkEvent({
     tenantId: tenant.id,
     source: 'smartolt',
     type: rawType,
-    title: String(title),
-    details: details || JSON.stringify(body).slice(0, 160),
+    title,
+    details: details || rawType,
     severity,
-    payload: body,
+    payload: safePayload,
   });
 
   res.json({ ok: true, id: saved.id });

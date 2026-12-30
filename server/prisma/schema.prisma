@@ -215,6 +215,10 @@ model Client {
   receipts         Receipt[]
 
   @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, docNumber])
+  @@index([docNumber])
+  @@index([serviceId])
 }
 
 model Receipt {
@@ -238,6 +242,7 @@ model Receipt {
   @@unique([tenantId, code])
   @@index([tenantId])
   @@index([clientId])
+  @@index([clientId, issueDate])
 }
 
 model InstallationAct {
@@ -307,6 +312,11 @@ model InstallationAct {
 
   @@unique([tenantId, code])
   @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@index([clientId, createdAt])
+  @@index([assignedTechId])
+  @@index([responsibleTechId])
+  @@index([serviceId])
 }
 
 model InventoryProduct {
@@ -346,6 +356,8 @@ model InventoryProduct {
 
   @@unique([tenantId, code])
   @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, status])
 }
 
 model InventoryMovement {
@@ -374,6 +386,9 @@ model InventoryMovement {
 
   @@index([tenantId])
   @@index([productId])
+  @@index([tenantId, kind, occurredAt])
+  @@index([tenantId, contractCode])
+  @@index([productId, occurredAt])
 }
 
 model InventoryCategory {

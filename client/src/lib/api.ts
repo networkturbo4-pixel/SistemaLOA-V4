@@ -8,30 +8,52 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  let token: string | null = null;
-  try {
-    token = localStorage.getItem('loa_token');
-  } catch {
-    token = null;
-  }
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
+  const { timeoutMs = 25_000, ...fetchOpts } = options;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
+    ...(fetchOpts.headers as Record<string, string> | undefined),
   };
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const controller = new AbortController();
+  const externalSignal = fetchOpts.signal;
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener('abort', () => controller.abort(), { once: true });
   }
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...fetchOpts,
+      headers,
+      credentials: 'include',
+      signal: controller.signal,
+    });
+  } catch (err) {
+    window.clearTimeout(timer);
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('La solicitud tardó demasiado. Verifica tu conexión e intenta nuevamente.', 408);
+    }
+    throw new ApiError('Sin conexión con el servidor. Verifica tu red e intenta nuevamente.', 0);
+  }
+  window.clearTimeout(timer);
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
+      try {
+        localStorage.removeItem('loa_token');
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(new CustomEvent('loa:unauthorized'));
+    }
+
     const rawErr = data?.error ?? data?.message;
     let errMsg = `Error ${res.status}`;
     if (typeof rawErr === 'string' && rawErr.trim()) {

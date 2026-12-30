@@ -17,6 +17,7 @@ import {
 import { useDesign } from '../context/DesignContext';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import { compressImageFile } from '../lib/imageCompress';
 import type {
   BackpackEntry,
   BackpackResponse,
@@ -347,23 +348,24 @@ export function InstallationActForm({
 
   const handleEvidenceFile = (files: FileList | null, tagOverride?: string) => {
     if (!files || files.length === 0) return;
-    Array.from(files).forEach((file) => {
+    Array.from(files).forEach(async (file) => {
       if (!file.type.startsWith('image/')) return;
-      if (file.size > 3 * 1024 * 1024) {
-        showToast('Cada evidencia debe pesar menos de 3 MB.', 'warning');
+      if (file.size > 10 * 1024 * 1024) {
+        showToast('Cada imagen debe pesar menos de 10 MB.', 'warning');
         return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
+      try {
+        const dataUrl = await compressImageFile(file, 1280, 0.72);
         const entry: EvidenceEntry = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           tag: tagOverride || selectedEvidenceType,
           label: file.name,
-          dataUrl: String(reader.result),
+          dataUrl,
         };
         onChange({ ...value, evidences: [...(value.evidences || []), entry] });
-      };
-      reader.readAsDataURL(file);
+      } catch {
+        showToast('No se pudo procesar la imagen seleccionada.', 'error');
+      }
     });
   };
 

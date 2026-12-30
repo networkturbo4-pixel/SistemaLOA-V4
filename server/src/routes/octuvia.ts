@@ -11,8 +11,14 @@ const VIEW_PERMS = ['mensajes.ver', 'mensajes.enviar', 'mensajes.gestionar', 'ap
 const SEND_PERMS = ['mensajes.enviar', 'mensajes.gestionar', 'api.gestionar'];
 const MANAGE_PERMS = ['mensajes.gestionar', 'api.gestionar'];
 
+const octuviaConnCache = new Map<string, { conn: any; expiresAt: number }>();
+
 async function getOctuviaConnection(tenantId: string) {
-  return prisma.apiConnection.findFirst({
+  const cached = octuviaConnCache.get(tenantId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.conn;
+  }
+  const conn = await prisma.apiConnection.findFirst({
     where: {
       tenantId,
       isActive: true,
@@ -24,6 +30,8 @@ async function getOctuviaConnection(tenantId: string) {
     },
     orderBy: { updatedAt: 'desc' },
   });
+  octuviaConnCache.set(tenantId, { conn, expiresAt: Date.now() + 60_000 });
+  return conn;
 }
 
 function buildAuthHeader(rawKey: string): string {
@@ -212,34 +220,44 @@ router.post('/webhook/:tenantSlug', async (req: Request & { rawBody?: string }, 
   const secret = (conn?.webhookSecret || '').trim();
   let signatureVerified = false;
 
-  if (secret) {
-    const ts = req.header('X-Octuvia-Timestamp') || '';
-    const sigHeader = req.header('X-Octuvia-Signature') || '';
-    const rawBody = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body ?? {});
-
-    if (!ts || !sigHeader) {
-      res.status(401).json({ ok: false, error: 'Faltan headers de firma X-Octuvia-Timestamp o X-Octuvia-Signature' });
-      return;
-    }
-
-    const expectedHex = crypto
-      .createHmac('sha256', secret)
-      .update(`${ts}.${rawBody}`)
-      .digest('hex');
-    const providedHex = sigHeader.startsWith('v1=') ? sigHeader.slice(3).trim() : sigHeader.trim();
-
-    const expectedBuf = Buffer.from(expectedHex, 'utf8');
-    const providedBuf = Buffer.from(providedHex, 'utf8');
-    const valid =
-      expectedBuf.length === providedBuf.length &&
-      crypto.timingSafeEqual(expectedBuf, providedBuf);
-
-    if (!valid) {
-      res.status(401).json({ ok: false, error: 'Firma webhook inválida' });
-      return;
-    }
-    signatureVerified = true;
+  if (!secret) {
+    res.status(401).json({ ok: false, error: 'Webhook secret de Octuvia no configurado para este tenant.' });
+    return;
   }
+
+  const ts = req.header('X-Octuvia-Timestamp') || '';
+  const sigHeader = req.header('X-Octuvia-Signature') || '';
+  const rawBody = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body ?? {});
+
+  if (!ts || !sigHeader) {
+    res.status(401).json({ ok: false, error: 'Faltan headers de firma X-Octuvia-Timestamp o X-Octuvia-Signature' });
+    return;
+  }
+
+  const tsNum = Number(ts);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(tsNum) || Math.abs(nowSec - (tsNum > 1e12 ? Math.floor(tsNum / 1000) : tsNum)) > 300) {
+    res.status(401).json({ ok: false, error: 'Timestamp del webhook expirado o inválido.' });
+    return;
+  }
+
+  const expectedHex = crypto
+    .createHmac('sha256', secret)
+    .update(`${ts}.${rawBody}`)
+    .digest('hex');
+  const providedHex = sigHeader.startsWith('v1=') ? sigHeader.slice(3).trim() : sigHeader.trim();
+
+  const expectedBuf = Buffer.from(expectedHex, 'utf8');
+  const providedBuf = Buffer.from(providedHex, 'utf8');
+  const valid =
+    expectedBuf.length === providedBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+  if (!valid) {
+    res.status(401).json({ ok: false, error: 'Firma webhook inválida' });
+    return;
+  }
+  signatureVerified = true;
 
   const eventType = req.body?.type || req.body?.event || 'unknown';
   console.log(`[OCTUVIA WEBHOOK] tenant=${slug} event=${eventType} verified=${signatureVerified}`);
