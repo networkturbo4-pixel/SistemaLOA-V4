@@ -69,14 +69,26 @@ export function httpCompression(req: Request, res: Response, next: NextFunction)
       compressor = zlib.createGzip({ level: 6 });
     }
 
-    compressor.on('data', (chunk: Buffer) => {
-      origWrite(chunk);
+    const active = compressor;
+    active.on('data', (chunk: Buffer) => {
+      if (origWrite(chunk) === false) {
+        active.pause();
+      }
     });
-    compressor.on('end', () => {
+    active.on('drain', () => {
+      res.emit('drain');
+    });
+    active.on('end', () => {
       origEnd();
     });
-    compressor.on('error', () => {
+    active.on('error', () => {
       origEnd();
+    });
+    res.on('drain', () => {
+      active.resume();
+    });
+    res.on('close', () => {
+      if (!active.destroyed) active.destroy();
     });
   };
 
