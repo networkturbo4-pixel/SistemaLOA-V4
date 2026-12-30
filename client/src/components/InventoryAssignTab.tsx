@@ -98,14 +98,17 @@ export function InventoryAssignTab() {
     loadData(false);
   }, [loadData]);
 
-  // Sincronización en tiempo real mediante SSE
+  // Sincronización en tiempo real mediante SSE (con debounce para evitar tormenta de recargas)
   useEffect(() => {
     const es = new EventSource('/api/inventory/backpack/stream', { withCredentials: true });
+    let timer: number | null = null;
     const onUpdated = () => {
-      loadData(true);
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => loadData(true), 800);
     };
     es.addEventListener('backpack-updated', onUpdated);
     return () => {
+      if (timer) window.clearTimeout(timer);
       es.removeEventListener('backpack-updated', onUpdated);
       es.close();
     };

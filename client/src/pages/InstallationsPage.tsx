@@ -136,19 +136,27 @@ export function InstallationsPage() {
     setMode('form');
   };
 
-  const openEditAct = (act: InstallationActItem) => {
+  const openEditAct = async (act: InstallationActItem) => {
     setEditingId(act.id);
     setEditingCode(act.code || '');
+    // Cargar el acta completa (incluyendo evidencias y firmas) bajo demanda
+    let fullAct = act;
+    try {
+      const res = await apiRequest<{ act: InstallationActItem }>(`/installations/${act.id}`);
+      if (res?.act) fullAct = res.act;
+    } catch {
+      // Continuar con los datos ya cargados en el listado si falla
+    }
     setForm({
       ...createEmptyInstallationAct(),
-      ...act,
-      installDate: act.installDate ? String(act.installDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
-      assignedTechId: act.assignedTechId || '',
-      responsibleTechId: act.responsibleTechId || '',
-      serviceId: act.serviceId || '',
-      equipments: Array.isArray(act.equipments) ? act.equipments : [],
-      materials: Array.isArray(act.materials) ? act.materials : [],
-      evidences: Array.isArray(act.evidences) ? act.evidences : [],
+      ...fullAct,
+      installDate: fullAct.installDate ? String(fullAct.installDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      assignedTechId: fullAct.assignedTechId || '',
+      responsibleTechId: fullAct.responsibleTechId || '',
+      serviceId: fullAct.serviceId || '',
+      equipments: Array.isArray(fullAct.equipments) ? fullAct.equipments : [],
+      materials: Array.isArray(fullAct.materials) ? fullAct.materials : [],
+      evidences: Array.isArray(fullAct.evidences) ? fullAct.evidences : [],
       saveAsNewClient: false,
     });
     setMode('form');

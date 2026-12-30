@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prisma } from './lib/prisma.js';
 import { httpCompression } from './middleware/compress.js';
+import { securityHeaders } from './middleware/security.js';
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import settingsRoutes from './routes/settings.js';
@@ -31,9 +32,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 4000;
 const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
 
+app.use(securityHeaders);
 app.use(
   cors({
     origin: CORS_ORIGIN,
@@ -44,7 +47,10 @@ app.use(
   express.json({
     limit: '5mb',
     verify: (req: express.Request & { rawBody?: string }, _res, buf) => {
-      req.rawBody = buf.toString('utf8');
+      // Solo copiar rawBody en el webhook de Octuvia (ahorra memoria en el resto de peticiones)
+      if (req.originalUrl && req.originalUrl.startsWith('/api/octuvia/webhook')) {
+        req.rawBody = buf.toString('utf8');
+      }
     },
   }),
 );
@@ -61,12 +67,11 @@ app.get('/api/health', async (_req, res) => {
       multiTenant: true,
       timestamp: new Date().toISOString(),
     });
-  } catch (err) {
+  } catch {
     res.status(503).json({
       ok: false,
       service: 'SISTEMA LOA V4 API',
-      database: 'Error de conexión a PostgreSQL. Revisa server/.env (DATABASE_URL).',
-      error: err instanceof Error ? err.message : 'Unknown error',
+      database: 'Error de conexión a la base de datos.',
     });
   }
 });
@@ -100,8 +105,12 @@ if (process.env.NODE_ENV === 'production' || fs.existsSync(clientDistPath)) {
       express.static(path.join(clientDistPath, 'assets'), {
         maxAge: '1y',
         immutable: true,
+        fallthrough: false,
       }),
     );
+    app.use('/assets', (_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      res.status(404).end();
+    });
     app.use(
       express.static(clientDistPath, {
         maxAge: '1h',

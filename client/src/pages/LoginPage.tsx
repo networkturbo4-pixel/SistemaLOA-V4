@@ -8,6 +8,7 @@ import {
   Info,
   Lock,
   Mail,
+  Phone,
   ShieldCheck,
   User as UserIcon,
   AlertCircle,
@@ -22,7 +23,7 @@ interface LoginPageProps {
 }
 
 interface PublicTenant {
-  id: string;
+  id?: string;
   name: string;
   slug: string;
   logoUrl?: string | null;
@@ -47,6 +48,7 @@ export function LoginPage({ onClientLogin }: LoginPageProps) {
 
   // Client portal form
   const [clientDoc, setClientDoc] = useState('');
+  const [clientPhoneLast4, setClientPhoneLast4] = useState('');
   const [clientNotice, setClientNotice] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +97,10 @@ export function LoginPage({ onClientLogin }: LoginPageProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ documentNumber: clientDoc.trim() }),
+        body: JSON.stringify({
+          documentNumber: clientDoc.trim(),
+          phoneLast4: clientPhoneLast4.trim(),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -419,6 +424,33 @@ export function LoginPage({ onClientLogin }: LoginPageProps) {
                         data-lpignore="true"
                         data-1p-ignore="true"
                         placeholder="Ej. 71234567 o 001234567"
+                        className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none text-[14px] text-[var(--loa-text)] tabular-nums transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[12.5px] font-medium text-[var(--loa-text-secondary)] mb-1.5">
+                      Últimos 4 dígitos de tu celular registrado
+                    </label>
+                    <div className="relative">
+                      <Phone
+                        size={16}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--loa-text-muted)]"
+                      />
+                      <input
+                        required
+                        type="tel"
+                        inputMode="numeric"
+                        pattern="[0-9]{4}"
+                        maxLength={4}
+                        name="loa-client-phone4"
+                        value={clientPhoneLast4}
+                        onChange={(e) => setClientPhoneLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        autoComplete="off"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        placeholder="Ej. 4821"
                         className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-[var(--loa-surface)] border border-[var(--loa-border)] focus:border-[var(--loa-accent)] outline-none text-[14px] text-[var(--loa-text)] tabular-nums transition-colors"
                       />
                     </div>

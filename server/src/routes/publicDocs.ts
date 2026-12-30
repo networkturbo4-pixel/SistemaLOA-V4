@@ -1,7 +1,17 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
+import { rateLimit } from '../middleware/security.js';
 
 const router = Router();
+
+router.use(
+  rateLimit({
+    windowMs: 60_000,
+    max: 40,
+    keyPrefix: 'public-docs',
+    message: 'Demasiadas consultas de documentos. Espera un momento.',
+  }),
+);
 
 function serializeReceipt(r: any) {
   return {
@@ -187,15 +197,52 @@ router.get('/act/:id', async (req, res) => {
     return;
   }
 
+  // Lista blanca estricta: nunca exponer wifiPassword ni credenciales PPPoE en documentos públicos
   res.json({
     tenant: serializePublicTenant(act.tenant),
     act: {
-      ...act,
+      id: act.id,
+      code: act.code,
+      tenantId: act.tenantId,
+      clientId: act.clientId,
+      clientName: act.clientName,
+      clientDoc: act.clientDoc,
+      qrLabel: act.qrLabel,
+      installAddress: act.installAddress,
+      district: act.district,
+      reference: act.reference,
+      whatsappPrimary: act.whatsappPrimary,
+      phoneAlt: act.phoneAlt,
+      gpsCoords: act.gpsCoords,
+      nodeCluster: act.nodeCluster,
+      napBox: act.napBox,
+      port: act.port,
+      powerDbm: act.powerDbm,
+      spliceAttenuation: act.spliceAttenuation,
+      dropMeters: act.dropMeters,
+      sealLabel: act.sealLabel,
+      installDate: act.installDate,
+      startTime: act.startTime,
+      endTime: act.endTime,
+      actType: act.actType,
+      finalStatus: act.finalStatus,
+      wifiSsid: act.wifiSsid,
+      speedDl: act.speedDl,
+      speedUl: act.speedUl,
+      tvCount: act.tvCount,
+      splitters: act.splitters,
+      signalLow: act.signalLow,
+      notes: act.notes,
+      clientSignature: act.clientSignature,
+      clientSignerName: act.clientSignerName,
+      techSignature: act.techSignature,
+      assignedTech: act.assignedTech,
+      responsibleTech: act.responsibleTech,
+      createdAt: act.createdAt,
       service: serializeService(act.service),
       equipments: Array.isArray(act.equipments) ? act.equipments : [],
       materials: Array.isArray(act.materials) ? act.materials : [],
       evidences: Array.isArray(act.evidences) ? act.evidences : [],
-      tenant: undefined,
     },
   });
 });

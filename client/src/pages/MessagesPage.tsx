@@ -755,7 +755,10 @@ export function MessagesPage({ onGoToSettings }: MessagesPageProps) {
     };
 
     void checkIncoming();
-    const interval = window.setInterval(checkIncoming, 15000);
+    const interval = window.setInterval(() => {
+      if (document.hidden && !browserNotifEnabled) return;
+      void checkIncoming();
+    }, 15000);
     return () => window.clearInterval(interval);
   }, [status?.configured, browserNotifEnabled, activeConv?.id, loadThread]);
 

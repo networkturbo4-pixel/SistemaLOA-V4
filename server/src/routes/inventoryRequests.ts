@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.js';
+import { isSafeMediaUrl } from '../middleware/security.js';
 import { buildUidTag, computeBackpacks } from '../lib/backpack.js';
 import { emitBackpackUpdate } from '../lib/backpackEvents.js';
 
@@ -121,6 +122,15 @@ router.post('/', requireAuth, async (req: AuthRequest, res) => {
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
     return;
+  }
+
+  for (const ev of parsed.data.evidences) {
+    if (!isSafeMediaUrl(ev.dataUrl, { allowVideo: ev.type === 'video', maxBytes: 3.5 * 1024 * 1024 })) {
+      res.status(400).json({
+        error: 'Evidencia rechazada: solo se permiten imágenes (PNG/JPG/WebP) o videos MP4/WebM menores a 3.5 MB.',
+      });
+      return;
+    }
   }
 
   const [dbUser, product] = await Promise.all([

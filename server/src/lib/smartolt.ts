@@ -144,71 +144,100 @@ export async function getSmartOltUnconfigured(baseUrl: string, apiKey: string): 
   return Array.isArray(data?.response) ? data.response : [];
 }
 
+const smartOltOnusCache = new Map<string, { data: any; expiresAt: number }>();
+const smartOltInFlight = new Map<string, Promise<any>>();
+const SMARTOLT_CACHE_TTL_MS = 5 * 60_000;
+
 export async function getSmartOltOnusOverview(baseUrl: string, apiKey: string) {
-  const [detailsRes, statusRes] = await Promise.all([
-    smartOltRequest(baseUrl, apiKey, '/onu/get_all_onus_details', 25000),
-    smartOltRequest(baseUrl, apiKey, '/onu/get_onus_statuses', 20000).catch(() => ({ response: [] })),
-  ]);
-
-  const rawDetails: any[] = Array.isArray(detailsRes?.onus)
-    ? detailsRes.onus
-    : Array.isArray(detailsRes?.response)
-    ? detailsRes.response
-    : [];
-  const rawStatuses: any[] = Array.isArray(statusRes?.response) ? statusRes.response : [];
-
-  const statusMap = new Map<string, any>();
-  for (const s of rawStatuses) {
-    const key = String(s?.unique_external_id || s?.sn || '').trim();
-    if (key) statusMap.set(key, s);
+  const cacheKey = `${baseUrl.trim().toLowerCase()}::${apiKey.slice(-8)}`;
+  const cached = smartOltOnusCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
   }
 
-  let online = 0;
-  let los = 0;
-  let powerFail = 0;
-  let offline = 0;
-  let criticalSignal = 0;
+  const pending = smartOltInFlight.get(cacheKey);
+  if (pending) return pending;
 
-  const onus = rawDetails.slice(0, 500).map((o) => {
-    const extId = String(o?.unique_external_id || '').trim();
-    const sn = String(o?.sn || '').trim();
-    const st = statusMap.get(extId) || statusMap.get(sn) || {};
-    const statusText = String(st?.status || o?.status || 'Unknown');
-    const rxPower = String(st?.signal_1310 || o?.signal_1310 || st?.rx_power || o?.rx_power || '');
-    const sig = classifySignal(rxPower);
+  const task = (async () => {
+    const [detailsRes, statusRes] = await Promise.all([
+      smartOltRequest(baseUrl, apiKey, '/onu/get_all_onus_details', 25000),
+      smartOltRequest(baseUrl, apiKey, '/onu/get_onus_statuses', 20000).catch(() => ({ response: [] })),
+    ]);
 
-    const low = statusText.toLowerCase();
-    if (low.includes('online')) online++;
-    else if (low.includes('los')) los++;
-    else if (low.includes('power')) powerFail++;
-    else offline++;
-    if (sig.quality === 'critical') criticalSignal++;
+    const rawDetails: any[] = Array.isArray(detailsRes?.onus)
+      ? detailsRes.onus
+      : Array.isArray(detailsRes?.response)
+      ? detailsRes.response
+      : [];
+    const rawStatuses: any[] = Array.isArray(statusRes?.response) ? statusRes.response : [];
 
-    return {
-      externalId: extId,
-      sn,
-      name: String(o?.name || sn || extId),
-      oltName: String(o?.olt_name || o?.olt_id || ''),
-      board: String(o?.board || ''),
-      port: String(o?.port || ''),
-      zone: String(o?.zone_name || o?.zone || ''),
-      odb: String(o?.odb_name || o?.odb || ''),
-      status: statusText,
-      rxPower,
-      signalQuality: sig.quality,
-      signalLabel: sig.label,
+    const statusMap = new Map<string, any>();
+    for (const s of rawStatuses) {
+      const key = String(s?.unique_external_id || s?.sn || '').trim();
+      if (key) statusMap.set(key, s);
+    }
+
+    let online = 0;
+    let los = 0;
+    let powerFail = 0;
+    let offline = 0;
+    let criticalSignal = 0;
+    const onus: any[] = [];
+
+    // Calcular contadores sobre TODAS las ONUs antes de recortar la tabla a 500
+    for (let i = 0; i < rawDetails.length; i++) {
+      const o = rawDetails[i];
+      const extId = String(o?.unique_external_id || '').trim();
+      const sn = String(o?.sn || '').trim();
+      const st = statusMap.get(extId) || statusMap.get(sn) || {};
+      const statusText = String(st?.status || o?.status || 'Unknown');
+      const rxPower = String(st?.signal_1310 || o?.signal_1310 || st?.rx_power || o?.rx_power || '');
+      const sig = classifySignal(rxPower);
+
+      const low = statusText.toLowerCase();
+      if (low.includes('online')) online++;
+      else if (low.includes('los')) los++;
+      else if (low.includes('power')) powerFail++;
+      else offline++;
+      if (sig.quality === 'critical') criticalSignal++;
+
+      if (i < 500) {
+        onus.push({
+          externalId: extId,
+          sn,
+          name: String(o?.name || sn || extId),
+          oltName: String(o?.olt_name || o?.olt_id || ''),
+          board: String(o?.board || ''),
+          port: String(o?.port || ''),
+          zone: String(o?.zone_name || o?.zone || ''),
+          odb: String(o?.odb_name || o?.odb || ''),
+          status: statusText,
+          rxPower,
+          signalQuality: sig.quality,
+          signalLabel: sig.label,
+        });
+      }
+    }
+
+    const result = {
+      stats: {
+        total: rawDetails.length,
+        online,
+        los,
+        powerFail,
+        offline,
+        criticalSignal,
+      },
+      onus,
     };
-  });
+    smartOltOnusCache.set(cacheKey, { data: result, expiresAt: Date.now() + SMARTOLT_CACHE_TTL_MS });
+    return result;
+  })();
 
-  return {
-    stats: {
-      total: rawDetails.length,
-      online,
-      los,
-      powerFail,
-      offline,
-      criticalSignal,
-    },
-    onus,
-  };
+  smartOltInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    smartOltInFlight.delete(cacheKey);
+  }
 }

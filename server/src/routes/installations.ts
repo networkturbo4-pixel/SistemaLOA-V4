@@ -71,14 +71,22 @@ function parseDate(val?: string | null): Date | null {
 }
 
 async function generateActCode(tenantId: string): Promise<string> {
-  const count = await prisma.installationAct.count({ where: { tenantId } });
-  let nextNum = count + 1;
-  while (true) {
-    const code = `ACT-${String(nextNum).padStart(4, '0')}`;
-    const exists = await prisma.installationAct.findFirst({ where: { tenantId, code } });
-    if (!exists) return code;
-    nextNum++;
+  const latest = await prisma.installationAct.findFirst({
+    where: { tenantId, code: { startsWith: 'ACT-' } },
+    orderBy: { code: 'desc' },
+    select: { code: true },
+  });
+  let nextNum = 1;
+  if (latest?.code) {
+    const m = latest.code.match(/ACT-(\d+)/i);
+    if (m) nextNum = Number(m[1]) + 1;
   }
+  for (let i = 0; i < 20; i++) {
+    const code = `ACT-${String(nextNum + i).padStart(4, '0')}`;
+    const exists = await prisma.installationAct.findFirst({ where: { tenantId, code }, select: { id: true } });
+    if (!exists) return code;
+  }
+  return `ACT-${Date.now().toString().slice(-6)}`;
 }
 
 router.get('/', requireAuth, requirePermission('actas.ver', 'clientes.ver'), async (req: AuthRequest, res) => {
@@ -86,36 +94,73 @@ router.get('/', requireAuth, requirePermission('actas.ver', 'clientes.ver'), asy
   const q = String(req.query.q ?? '').trim();
   const status = String(req.query.status ?? '').trim();
   const actType = String(req.query.actType ?? '').trim();
+  const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
+  const pageSize = Math.min(200, Math.max(10, Number.parseInt(String(req.query.pageSize ?? '50'), 10) || 50));
+  const includeMedia = String(req.query.includeMedia ?? '') === '1';
 
-  const acts = await prisma.installationAct.findMany({
-    where: {
-      tenantId,
-      ...(status && status !== 'Todos' ? { finalStatus: status } : {}),
-      ...(actType && actType !== 'Todos' ? { actType } : {}),
-      ...(q
-        ? {
-            OR: [
-              { code: { contains: q } },
-              { clientName: { contains: q } },
-              { clientDoc: { contains: q } },
-              { installAddress: { contains: q } },
-              { district: { contains: q } },
-              { napBox: { contains: q } },
-              { qrLabel: { contains: q } },
-            ],
-          }
-        : {}),
-    },
+  const where = {
+    tenantId,
+    ...(status && status !== 'Todos' ? { finalStatus: status } : {}),
+    ...(actType && actType !== 'Todos' ? { actType } : {}),
+    ...(q
+      ? {
+          OR: [
+            { code: { contains: q } },
+            { clientName: { contains: q } },
+            { clientDoc: { contains: q } },
+            { installAddress: { contains: q } },
+            { district: { contains: q } },
+            { napBox: { contains: q } },
+            { qrLabel: { contains: q } },
+          ],
+        }
+      : {}),
+  };
+
+  const [total, acts] = await Promise.all([
+    prisma.installationAct.count({ where }),
+    prisma.installationAct.findMany({
+      where,
+      ...(includeMedia ? {} : { omit: { evidences: true, clientSignature: true, techSignature: true } }),
+      include: {
+        client: { select: { id: true, name: true, docNumber: true } },
+        service: { select: { id: true, name: true, downloadSpeed: true, uploadSpeed: true } },
+        assignedTech: { select: { id: true, name: true } },
+        responsibleTech: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+  ]);
+
+  res.json({
+    acts,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+  });
+});
+
+// Detalle completo de un acta (incluye evidencias y firmas)
+router.get('/:id', requireAuth, requirePermission('actas.ver', 'clientes.ver'), async (req: AuthRequest, res) => {
+  const tenantId = req.user!.tenantId;
+  const id = String(req.params.id);
+  const act = await prisma.installationAct.findFirst({
+    where: { id, tenantId },
     include: {
       client: { select: { id: true, name: true, docNumber: true } },
       service: { select: { id: true, name: true, downloadSpeed: true, uploadSpeed: true } },
       assignedTech: { select: { id: true, name: true } },
       responsibleTech: { select: { id: true, name: true } },
     },
-    orderBy: { createdAt: 'desc' },
   });
-
-  res.json({ acts });
+  if (!act) {
+    res.status(404).json({ error: 'Acta no encontrada.' });
+    return;
+  }
+  res.json({ act });
 });
 
 router.post('/', requireAuth, requirePermission('actas.crear', 'clientes.crear'), async (req: AuthRequest, res) => {
@@ -165,8 +210,20 @@ router.post('/', requireAuth, requirePermission('actas.crear', 'clientes.crear')
 
   let resolvedServiceId: string | null = null;
   if (parsed.data.serviceId) {
-    const s = await prisma.service.findFirst({ where: { id: parsed.data.serviceId, tenantId } });
+    const s = await prisma.service.findFirst({ where: { id: parsed.data.serviceId, tenantId }, select: { id: true } });
     resolvedServiceId = s ? s.id : null;
+  }
+
+  let resolvedAssignedTechId: string | null = null;
+  if (parsed.data.assignedTechId) {
+    const u = await prisma.user.findFirst({ where: { id: parsed.data.assignedTechId, tenantId }, select: { id: true } });
+    resolvedAssignedTechId = u ? u.id : null;
+  }
+
+  let resolvedResponsibleTechId: string | null = null;
+  if (parsed.data.responsibleTechId) {
+    const u = await prisma.user.findFirst({ where: { id: parsed.data.responsibleTechId, tenantId }, select: { id: true } });
+    resolvedResponsibleTechId = u ? u.id : null;
   }
 
   const code = await generateActCode(tenantId);
@@ -179,8 +236,8 @@ router.post('/', requireAuth, requirePermission('actas.crear', 'clientes.crear')
       code,
       clientId: resolvedClientId,
       serviceId: resolvedServiceId,
-      assignedTechId: parsed.data.assignedTechId || null,
-      responsibleTechId: parsed.data.responsibleTechId || null,
+      assignedTechId: resolvedAssignedTechId,
+      responsibleTechId: resolvedResponsibleTechId,
       installDate: parseDate(installDate) ?? new Date(),
     },
     include: {
@@ -232,10 +289,39 @@ router.patch('/:id', requireAuth, requirePermission('actas.editar'), async (req:
   if ('installDate' in parsed.data) {
     data.installDate = parseDate(installDate);
   }
-  if ('clientId' in parsed.data) data.clientId = parsed.data.clientId || null;
-  if ('serviceId' in parsed.data) data.serviceId = parsed.data.serviceId || null;
-  if ('assignedTechId' in parsed.data) data.assignedTechId = parsed.data.assignedTechId || null;
-  if ('responsibleTechId' in parsed.data) data.responsibleTechId = parsed.data.responsibleTechId || null;
+  // Validar que todas las llaves foráneas pertenezcan al tenant actual (evita cross-tenant FK)
+  if ('clientId' in parsed.data) {
+    if (parsed.data.clientId) {
+      const c = await prisma.client.findFirst({ where: { id: parsed.data.clientId, tenantId }, select: { id: true } });
+      data.clientId = c ? c.id : null;
+    } else {
+      data.clientId = null;
+    }
+  }
+  if ('serviceId' in parsed.data) {
+    if (parsed.data.serviceId) {
+      const s = await prisma.service.findFirst({ where: { id: parsed.data.serviceId, tenantId }, select: { id: true } });
+      data.serviceId = s ? s.id : null;
+    } else {
+      data.serviceId = null;
+    }
+  }
+  if ('assignedTechId' in parsed.data) {
+    if (parsed.data.assignedTechId) {
+      const u = await prisma.user.findFirst({ where: { id: parsed.data.assignedTechId, tenantId }, select: { id: true } });
+      data.assignedTechId = u ? u.id : null;
+    } else {
+      data.assignedTechId = null;
+    }
+  }
+  if ('responsibleTechId' in parsed.data) {
+    if (parsed.data.responsibleTechId) {
+      const u = await prisma.user.findFirst({ where: { id: parsed.data.responsibleTechId, tenantId }, select: { id: true } });
+      data.responsibleTechId = u ? u.id : null;
+    } else {
+      data.responsibleTechId = null;
+    }
+  }
 
   const act = await prisma.installationAct.update({
     where: { id },
@@ -248,9 +334,11 @@ router.patch('/:id', requireAuth, requirePermission('actas.editar'), async (req:
     },
   });
 
+  // Solo ejecutar descuento de mochila al transicionar a estado final (evita escaneo en cada PATCH)
   let backpackDeducted = 0;
   const techId = act.assignedTechId || act.responsibleTechId;
-  if (FINAL_ACT_STATUSES.includes(String(act.finalStatus || '')) && techId) {
+  const wasAlreadyFinal = FINAL_ACT_STATUSES.includes(String(existing.finalStatus || ''));
+  if (!wasAlreadyFinal && FINAL_ACT_STATUSES.includes(String(act.finalStatus || '')) && techId) {
     try {
       backpackDeducted = await deductActItemsFromBackpack({
         tenantId,

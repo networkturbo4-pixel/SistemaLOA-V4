@@ -3,9 +3,24 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { signToken, verifyToken } from '../lib/auth.js';
-import { getUserPermissions, requireAuth, type AuthRequest } from '../middleware/auth.js';
+import { getUserPermissions, invalidateAuthCache, requireAuth, type AuthRequest } from '../middleware/auth.js';
+import { isSafeMediaUrl, rateLimit } from '../middleware/security.js';
 
 const router = Router();
+
+const loginRateLimit = rateLimit({
+  windowMs: 60_000,
+  max: 12,
+  keyPrefix: 'auth-login',
+  message: 'Demasiados intentos de inicio de sesión. Espera un minuto.',
+});
+
+const registerRateLimit = rateLimit({
+  windowMs: 15 * 60_000,
+  max: 5,
+  keyPrefix: 'auth-register',
+  message: 'Demasiados registros desde esta dirección. Intenta más tarde.',
+});
 
 const loginSchema = z.object({
   email: z.string().email('Correo electrónico inválido'),
@@ -16,7 +31,7 @@ const loginSchema = z.object({
 const registerSchema = z.object({
   name: z.string().min(2, 'Nombre muy corto'),
   email: z.string().email('Correo electrónico inválido'),
-  password: z.string().min(6, 'Mínimo 6 caracteres'),
+  password: z.string().min(8, 'La contraseña debe tener mínimo 8 caracteres'),
   workspaceName: z.string().optional(),
 });
 
@@ -31,7 +46,7 @@ function toSlug(value: string): string {
   return `${base || 'workspace'}-${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
-router.post('/login', async (req, res) => {
+router.post('/login', loginRateLimit, async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
@@ -100,14 +115,25 @@ router.post('/login', async (req, res) => {
 });
 
 // En multi-tenant, cada registro nuevo crea su propio Tenant aislado con su WorkspaceSettings y usuario ADMIN
-router.post('/register', async (req, res) => {
+router.post('/register', registerRateLimit, async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
     return;
   }
 
-  const email = parsed.data.email.toLowerCase();
+  const email = parsed.data.email.toLowerCase().trim();
+  const existingEmail = await prisma.user.findFirst({
+    where: { email },
+    select: { id: true },
+  });
+  if (existingEmail) {
+    res.status(409).json({
+      error: 'Este correo ya está registrado. Inicia sesión para gestionar o crear otra empresa.',
+    });
+    return;
+  }
+
   const wsName = parsed.data.workspaceName?.trim() || `Espacio de ${parsed.data.name.split(' ')[0]}`;
   const slug = toSlug(wsName);
   const passwordHash = await bcrypt.hash(parsed.data.password, 10);
@@ -181,7 +207,17 @@ router.post('/register', async (req, res) => {
   });
 });
 
-router.post('/logout', (_req, res) => {
+router.post('/logout', (req: AuthRequest, res) => {
+  const token = (req.cookies?.loa_token as string | undefined) ||
+    (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined);
+  if (token) {
+    try {
+      const payload = verifyToken(token);
+      invalidateAuthCache(payload.tenantId, payload.userId);
+    } catch {
+      // ignore invalid token on logout
+    }
+  }
   res.clearCookie('loa_token');
   res.json({ ok: true });
 });
@@ -248,12 +284,17 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res) => {
       title: z.string().optional(),
       avatarUrl: z.string().nullable().optional(),
       currentPassword: z.string().optional(),
-      newPassword: z.string().min(6, 'La nueva contraseña debe tener mínimo 6 caracteres').optional(),
+      newPassword: z.string().min(8, 'La nueva contraseña debe tener mínimo 8 caracteres').optional(),
     })
     .safeParse(req.body);
 
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+    return;
+  }
+
+  if (parsed.data.avatarUrl && !isSafeMediaUrl(parsed.data.avatarUrl, { maxBytes: 1.5 * 1024 * 1024 })) {
+    res.status(400).json({ error: 'Formato o tamaño de avatar no permitido.' });
     return;
   }
 
@@ -282,16 +323,16 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res) => {
     data.passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
   }
   if (typeof parsed.data.email === 'string') {
-    const normalizedEmail = parsed.data.email.toLowerCase();
+    const normalizedEmail = parsed.data.email.toLowerCase().trim();
     const conflict = await prisma.user.findFirst({
       where: {
-        tenantId: req.user!.tenantId,
         email: normalizedEmail,
         NOT: { id: req.user!.userId },
       },
+      select: { id: true },
     });
     if (conflict) {
-      res.status(409).json({ error: 'Ese correo ya está en uso en este tenant.' });
+      res.status(409).json({ error: 'Ese correo ya está registrado en el sistema.' });
       return;
     }
     data.email = normalizedEmail;
@@ -304,6 +345,7 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res) => {
     },
     data,
   });
+  invalidateAuthCache(req.user!.tenantId, req.user!.userId);
 
   const user = await prisma.user.findFirst({
     where: { id: req.user!.userId, tenantId: req.user!.tenantId },

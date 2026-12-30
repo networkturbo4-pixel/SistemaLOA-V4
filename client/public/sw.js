@@ -1,6 +1,5 @@
-const CACHE_NAME = 'sistema-loa-v4-cache-v1';
+const CACHE_NAME = 'sistema-loa-v4-cache-v2';
 const STATIC_ASSETS = [
-  '/',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -34,37 +33,43 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Nunca cachear llamadas a la API (multi-tenant / sesión en vivo)
+  // Nunca cachear llamadas a la API ni streams SSE
   if (url.pathname.startsWith('/api/')) return;
 
-  // Navegación HTML: network-first con respaldo en caché
+  // Navegación HTML: network-first, solo cachear respuestas 200 HTML reales
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
-          return res;
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res.ok && ct.includes('text/html')) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+            return res;
+          }
+          // Si el servidor devolvió 502/503 durante un reinicio, intentar respaldo en caché
+          return caches.match(request).then((cached) => cached || res);
         })
         .catch(() => caches.match(request).then((cached) => cached || caches.match('/'))),
     );
     return;
   }
 
-  // Recursos estáticos: stale-while-revalidate
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request)
-        .then((res) => {
-          if (res && res.status === 200) {
+  // Assets con hash de Vite (/assets/*): cache-first, NUNCA cachear text/html ni errores
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((res) => {
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res.ok && !ct.includes('text/html')) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
           }
           return res;
-        })
-        .catch(() => cached);
-
-      return cached || fetchPromise;
-    }),
-  );
+        });
+      }),
+    );
+    return;
+  }
 });

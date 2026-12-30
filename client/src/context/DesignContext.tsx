@@ -181,11 +181,23 @@ export function DesignProvider({ children }: { children: ReactNode }) {
 
   const showToast = (message: string, kind: ToastKind = 'success') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const duration = kind === 'error' || kind === 'warning' ? 6500 : 3500;
     setToasts((prev) => [...prev.slice(-3), { id, message, kind }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
+    }, duration);
   };
+
+  useEffect(() => {
+    if (!confirmState) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !confirmBusy) {
+        setConfirmState(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmState, confirmBusy]);
 
   const confirmAction = (opts: ConfirmOptions) => {
     setConfirmState(opts);
@@ -311,14 +323,18 @@ export function DesignProvider({ children }: { children: ReactNode }) {
     >
       {children}
 
-      {/* Global Toasts con entrada y salida animada */}
+      {/* Global Toasts por encima de todos los modales (z-[200]) y accesibles */}
       <div
-        className={`fixed z-[80] flex flex-col gap-2 pointer-events-none max-w-sm w-full px-3 ${TOAST_POSITIONS[design.toastPosition]}`}
+        role="region"
+        aria-label="Notificaciones"
+        aria-live="polite"
+        className={`fixed z-[200] flex flex-col gap-2 pointer-events-none max-w-sm w-full px-3 ${TOAST_POSITIONS[design.toastPosition]}`}
       >
         <AnimatePresence mode="popLayout">
           {toasts.map((t) => (
             <motion.div
               key={t.id}
+              role={t.kind === 'error' ? 'alert' : 'status'}
               layout
               initial={{ opacity: 0, y: design.toastPosition.startsWith('top') ? -14 : 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -345,11 +361,14 @@ export function DesignProvider({ children }: { children: ReactNode }) {
         {confirmState && (
           <motion.div
             key="confirm-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={confirmState.title}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className={`fixed inset-0 z-[90] flex justify-center p-3 sm:p-4 bg-black/40 backdrop-blur-[2px] ${MODAL_POSITIONS[design.modalPosition]}`}
+            className={`fixed inset-0 z-[150] flex justify-center p-3 sm:p-4 bg-black/40 backdrop-blur-[2px] ${MODAL_POSITIONS[design.modalPosition]}`}
             onClick={() => !confirmBusy && setConfirmState(null)}
           >
             <motion.div

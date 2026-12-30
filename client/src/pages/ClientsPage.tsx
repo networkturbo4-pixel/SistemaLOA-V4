@@ -228,7 +228,10 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
       destructive: true,
       onConfirm: async () => {
         try {
-          await Promise.all(selectedIds.map((id) => apiRequest(`/clients/${id}`, { method: 'DELETE' })));
+          await apiRequest('/clients/bulk-delete', {
+            method: 'POST',
+            body: JSON.stringify({ ids: selectedIds }),
+          });
           showToast(count === 1 ? 'Cliente eliminado' : `${count} clientes eliminados`, 'success');
           setSelectedIds([]);
           await fetchClients(search, statusFilter, false);
@@ -1247,11 +1250,13 @@ export function ClientsPage({ settings, onSaveSettings }: ClientsPageProps) {
       <AnimatePresence>
         {modalOpen && (
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Formulario de cliente"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[85] flex items-center justify-center p-2 sm:p-4 bg-black/50 backdrop-blur-[3px]"
-            onClick={() => setModalOpen(false)}
           >
             <motion.form
               onSubmit={handleSaveSuperModal}

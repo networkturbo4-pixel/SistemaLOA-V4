@@ -222,8 +222,8 @@ export function InventoryBarcodeTab() {
           <div class="label">
             ${
               settings.showLogo
-                ? companyLogo
-                  ? `<div class="logo-row"><img src="${companyLogo}" class="logo-img" alt="" /></div>`
+                ? companyLogo && /^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif);base64,)/i.test(companyLogo)
+                  ? `<div class="logo-row"><img src="${escapeHtml(companyLogo)}" class="logo-img" alt="" /></div>`
                   : `<div class="logo-row"><span class="logo-text">${escapeHtml(companyName)}</span></div>`
                 : ''
             }

@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LayoutDashboard, Users, Package, Boxes, FileCheck2, MessageSquare, Settings, Plus } from 'lucide-react';
+import { LayoutDashboard, Users, Package, Boxes, FileCheck2, MessageSquare, Settings, Menu, WifiOff, RefreshCw } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { useDesign } from './context/DesignContext';
 import { apiRequest } from './lib/api';
@@ -53,12 +53,60 @@ function matchPublicRoute(): { kind: 'receipt' | 'contract' | 'act'; id: string 
   return null;
 }
 
+const VALID_PAGES = new Set<NavPage>([
+  'dashboard',
+  'clients',
+  'services',
+  'installations',
+  'inventory',
+  'backpack',
+  'network',
+  'maps',
+  'messages',
+  'automation',
+  'settings',
+]);
+
+function readPageFromHash(): NavPage {
+  if (typeof window === 'undefined') return 'dashboard';
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as NavPage;
+  return VALID_PAGES.has(raw) ? raw : 'dashboard';
+}
+
 export function App() {
   const publicRoute = matchPublicRoute();
-  const { user, loading, logout, refreshUser, hasPermission } = useAuth();
+  const { user, loading, connectionError, logout, refreshUser, hasPermission } = useAuth();
   const { replaceDesign } = useDesign();
-  const [page, setPage] = useState<NavPage>('dashboard');
+  const [page, setPageState] = useState<NavPage>(readPageFromHash);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const setPage = useCallback((next: NavPage) => {
+    setPageState(next);
+    if (typeof window !== 'undefined') {
+      const targetHash = `#/${next}`;
+      if (window.location.hash !== targetHash) {
+        window.history.pushState(null, '', targetHash);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => setPageState(readPageFromHash());
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [settings, setSettings] = useState<WorkspaceSettings | null>(null);
@@ -88,19 +136,27 @@ export function App() {
 
   const loadData = useCallback(async () => {
     if (!user || publicRoute || isTechUser) return;
-    const [sumRes, setRes] = await Promise.all([
+    setBootError(null);
+    const [sumRes, setRes] = await Promise.allSettled([
       apiRequest<DashboardSummary>('/dashboard/summary'),
-      apiRequest<{ settings: WorkspaceSettings }>('/settings'),
+      apiRequest<{ settings: WorkspaceSettings }>('/settings/boot'),
     ]);
-    setSummary(sumRes);
-    setSettings(setRes.settings);
-    replaceDesign(setRes.settings?.designConfig);
+    if (sumRes.status === 'fulfilled') {
+      setSummary(sumRes.value);
+    }
+    if (setRes.status === 'fulfilled') {
+      setSettings(setRes.value.settings);
+      replaceDesign(setRes.value.settings?.designConfig);
+    }
+    if (sumRes.status === 'rejected' && setRes.status === 'rejected') {
+      setBootError('No se pudieron cargar los datos iniciales. Verifica tu conexión.');
+    }
   }, [user, publicRoute, isTechUser]);
 
   useEffect(() => {
     if (publicRoute || isTechUser) return;
     if (user) {
-      loadData().catch(console.error);
+      loadData().catch(() => setBootError('Error al cargar la configuración inicial.'));
     } else {
       setSummary(null);
       setSettings(null);
@@ -179,7 +235,6 @@ export function App() {
     if (res.settings?.designConfig) {
       replaceDesign(res.settings.designConfig);
     }
-    await loadData();
   };
 
   const handleToggleNotifications = async () => {
@@ -239,7 +294,7 @@ export function App() {
     .slice(0, 4);
 
   return (
-    <div className="h-screen flex bg-[var(--loa-bg)] overflow-hidden">
+    <div className="h-[100dvh] flex bg-[var(--loa-bg)] overflow-hidden">
       <Sidebar
         page={page}
         user={user}
@@ -254,6 +309,30 @@ export function App() {
 
       {/* Sin cabecera superior ni botón hamburguesa arriba; contenido directo arriba */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden relative">
+        {(isOffline || connectionError || bootError) && (
+          <div
+            role="alert"
+            className="px-4 py-2 bg-amber-500/15 border-b border-amber-500/30 text-amber-800 dark:text-amber-200 text-[12.5px] flex items-center justify-between gap-3"
+          >
+            <span className="flex items-center gap-2">
+              <WifiOff size={15} className="shrink-0" />
+              {isOffline
+                ? 'Sin conexión a internet. Algunas funciones pueden no estar disponibles.'
+                : connectionError || bootError}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                refreshUser();
+                loadData();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[12px] font-medium hover:bg-amber-700 cursor-pointer shrink-0"
+            >
+              <RefreshCw size={12} />
+              Reintentar
+            </button>
+          </div>
+        )}
         <main className="flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-24 lg:px-7 lg:py-4 lg:pb-6">
           <div className="w-full max-w-[1680px] mx-auto">
             <AnimatePresence mode="wait">
@@ -297,8 +376,11 @@ export function App() {
           </div>
         </main>
 
-        {/* Navbar móvil inferior tipo cápsula flotante + botón + flotante a la derecha */}
-        <div className="lg:hidden fixed bottom-4 left-4 right-4 z-30 flex items-center justify-between gap-3 pointer-events-none">
+        {/* Navbar móvil inferior tipo cápsula flotante + botón menú a la derecha */}
+        <div
+          className="lg:hidden fixed left-4 right-4 z-30 flex items-center justify-between gap-3 pointer-events-none"
+          style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+        >
           <nav className="pointer-events-auto flex-1 max-w-[360px] flex items-center gap-1 p-1.5 rounded-full bg-[var(--loa-surface)]/95 backdrop-blur-xl border border-[var(--loa-border)] shadow-[var(--loa-shadow-popover)]">
             {mobileNavItems.map((item) => {
               const Icon = item.icon;
@@ -329,15 +411,10 @@ export function App() {
             whileTap={{ scale: 0.92 }}
             onClick={() => setMobileMenuOpen((o) => !o)}
             className="pointer-events-auto w-13 h-13 rounded-full bg-[#111318] dark:bg-white text-white dark:text-[#111318] shadow-[var(--loa-shadow-popover)] flex items-center justify-center cursor-pointer"
-            aria-label="Abrir menú lateral"
+            aria-label="Abrir menú de módulos"
+            title="Más módulos"
           >
-            <motion.span
-              animate={{ rotate: mobileMenuOpen ? 45 : 0 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-              className="flex items-center justify-center"
-            >
-              <Plus size={22} strokeWidth={2.2} />
-            </motion.span>
+            <Menu size={20} strokeWidth={2.2} />
           </motion.button>
         </div>
       </div>
