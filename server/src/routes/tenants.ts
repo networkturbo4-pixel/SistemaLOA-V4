@@ -68,7 +68,6 @@ router.get('/', requireAuth, async (req: AuthRequest, res) => {
           slug: true,
           logoUrl: true,
           logoDarkUrl: true,
-          faviconUrl: true,
           currency: true,
           planName: true,
           ruc: true,

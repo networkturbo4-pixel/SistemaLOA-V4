@@ -118,8 +118,13 @@ export function Sidebar({
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  // Precargar la lista de tenants una vez al iniciar sesión para que el menú abra al instante
   useEffect(() => {
-    if (tenantOpen || tenantModal) {
+    loadTenants();
+  }, [user.id, user.tenantId]);
+
+  useEffect(() => {
+    if ((tenantOpen || tenantModal) && tenants.length === 0) {
       loadTenants();
     }
   }, [tenantOpen, tenantModal]);
