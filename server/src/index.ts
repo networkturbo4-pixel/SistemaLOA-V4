@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prisma } from './lib/prisma.js';
+import { httpCompression } from './middleware/compress.js';
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import settingsRoutes from './routes/settings.js';
@@ -48,6 +49,7 @@ app.use(
   }),
 );
 app.use(cookieParser());
+app.use(httpCompression);
 
 app.get('/api/health', async (_req, res) => {
   try {
@@ -93,8 +95,25 @@ app.use('/api/maps', mapsRoutes);
 const clientDistPath = path.resolve(__dirname, '../../client/dist');
 if (process.env.NODE_ENV === 'production' || fs.existsSync(clientDistPath)) {
   if (fs.existsSync(clientDistPath)) {
-    app.use(express.static(clientDistPath));
+    app.use(
+      '/assets',
+      express.static(path.join(clientDistPath, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      }),
+    );
+    app.use(
+      express.static(clientDistPath, {
+        maxAge: '1h',
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get(/^(?!\/api).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(clientDistPath, 'index.html'));
     });
   }

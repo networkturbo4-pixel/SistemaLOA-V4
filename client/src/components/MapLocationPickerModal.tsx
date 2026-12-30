@@ -56,12 +56,23 @@ function loadGoogleMaps(apiKey: string): Promise<any> {
 
   const p = new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&language=es&region=PE`;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&language=es&region=PE&loading=async`;
     script.async = true;
     script.defer = true;
-    script.onload = () => {
-      if (window.google?.maps) resolve(window.google.maps);
-      else reject(new Error('Google Maps no se inicializó.'));
+    script.onload = async () => {
+      try {
+        if (window.google?.maps?.importLibrary) {
+          await Promise.all([
+            window.google.maps.importLibrary('maps'),
+            window.google.maps.importLibrary('places'),
+          ]);
+        }
+        if (window.google?.maps) resolve(window.google.maps);
+        else reject(new Error('Google Maps no se inicializó.'));
+      } catch (err) {
+        gmapsPromises.delete(apiKey);
+        reject(err);
+      }
     };
     script.onerror = () => {
       gmapsPromises.delete(apiKey);

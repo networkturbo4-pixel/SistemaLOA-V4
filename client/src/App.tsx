@@ -1,26 +1,36 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { LayoutDashboard, Users, Package, Boxes, FileCheck2, MessageSquare, Settings, Plus } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { useDesign } from './context/DesignContext';
 import { apiRequest } from './lib/api';
 import type { DashboardSummary, NavPage, WorkspaceSettings } from './types';
+import type { ClientPortalSession } from './pages/ClientPortalPage';
 import { Sidebar } from './components/Sidebar';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { ClientsPage } from './pages/ClientsPage';
-import { ServicesPage } from './pages/ServicesPage';
-import { InstallationsPage } from './pages/InstallationsPage';
-import { InventoryPage } from './pages/InventoryPage';
-import { BackpackPage } from './pages/BackpackPage';
-import { NetworkPage } from './pages/NetworkPage';
-import { MapsPage } from './pages/MapsPage';
-import { MessagesPage } from './pages/MessagesPage';
-import { AutomationPage } from './pages/AutomationPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { PublicDocumentPage } from './pages/PublicDocumentPage';
-import { ClientPortalPage, type ClientPortalSession } from './pages/ClientPortalPage';
-import { TechnicianPortalPage } from './pages/TechnicianPortalPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ClientsPage = lazy(() => import('./pages/ClientsPage').then((m) => ({ default: m.ClientsPage })));
+const ServicesPage = lazy(() => import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })));
+const InstallationsPage = lazy(() => import('./pages/InstallationsPage').then((m) => ({ default: m.InstallationsPage })));
+const InventoryPage = lazy(() => import('./pages/InventoryPage').then((m) => ({ default: m.InventoryPage })));
+const BackpackPage = lazy(() => import('./pages/BackpackPage').then((m) => ({ default: m.BackpackPage })));
+const NetworkPage = lazy(() => import('./pages/NetworkPage').then((m) => ({ default: m.NetworkPage })));
+const MapsPage = lazy(() => import('./pages/MapsPage').then((m) => ({ default: m.MapsPage })));
+const MessagesPage = lazy(() => import('./pages/MessagesPage').then((m) => ({ default: m.MessagesPage })));
+const AutomationPage = lazy(() => import('./pages/AutomationPage').then((m) => ({ default: m.AutomationPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const PublicDocumentPage = lazy(() => import('./pages/PublicDocumentPage').then((m) => ({ default: m.PublicDocumentPage })));
+const ClientPortalPage = lazy(() => import('./pages/ClientPortalPage').then((m) => ({ default: m.ClientPortalPage })));
+const TechnicianPortalPage = lazy(() => import('./pages/TechnicianPortalPage').then((m) => ({ default: m.TechnicianPortalPage })));
+
+function PageLoader() {
+  return (
+    <div className="min-h-[260px] flex items-center justify-center">
+      <div className="w-7 h-7 rounded-full border-2 border-[var(--loa-border-strong)] border-t-[var(--loa-text)] animate-spin" />
+    </div>
+  );
+}
 
 function isTechnicianRole(roleName?: string | null): boolean {
   if (!roleName) return false;
@@ -117,7 +127,11 @@ export function App() {
   }, [settings?.name, user?.tenant?.name, user?.tenant?.faviconUrl, publicRoute]);
 
   if (publicRoute) {
-    return <PublicDocumentPage kind={publicRoute.kind} id={publicRoute.id} />;
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <PublicDocumentPage kind={publicRoute.kind} id={publicRoute.id} />
+      </Suspense>
+    );
   }
 
   if (loading || checkingPortal) {
@@ -129,7 +143,11 @@ export function App() {
   }
 
   if (clientSession) {
-    return <ClientPortalPage session={clientSession} onLogout={handleClientLogout} />;
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <ClientPortalPage session={clientSession} onLogout={handleClientLogout} />
+      </Suspense>
+    );
   }
 
   if (!user) {
@@ -137,7 +155,11 @@ export function App() {
   }
 
   if (isTechUser) {
-    return <TechnicianPortalPage user={user} onLogout={logout} />;
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <TechnicianPortalPage user={user} onLogout={logout} />
+      </Suspense>
+    );
   }
 
   const handleToggleAway = async () => {
@@ -242,32 +264,34 @@ export function App() {
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16, ease: 'easeOut' }}
               >
-                {page === 'dashboard' && <DashboardPage key={user.tenantId} summary={summary} />}
-                {page === 'clients' && (
-                  <ClientsPage
-                    key={user.tenantId}
-                    settings={settings}
-                    onSaveSettings={handleSaveSettings}
-                  />
-                )}
-                {page === 'services' && <ServicesPage key={user.tenantId} />}
-                {page === 'installations' && <InstallationsPage key={user.tenantId} />}
-                {page === 'inventory' && <InventoryPage key={user.tenantId} />}
-                {page === 'backpack' && <BackpackPage key={user.tenantId} />}
-                {page === 'network' && <NetworkPage key={user.tenantId} onNavigate={setPage} />}
-                {page === 'maps' && <MapsPage key={user.tenantId} onNavigate={setPage} />}
-                {page === 'messages' && (
-                  <MessagesPage
-                    key={user.tenantId}
-                    onGoToSettings={() => setPage('settings')}
-                  />
-                )}
-                {page === 'automation' && (
-                  <AutomationPage key={user.tenantId} />
-                )}
-                {page === 'settings' && (
-                  <SettingsPage key={user.tenantId} settings={settings} onSave={handleSaveSettings} />
-                )}
+                <Suspense fallback={<PageLoader />}>
+                  {page === 'dashboard' && <DashboardPage key={user.tenantId} summary={summary} />}
+                  {page === 'clients' && (
+                    <ClientsPage
+                      key={user.tenantId}
+                      settings={settings}
+                      onSaveSettings={handleSaveSettings}
+                    />
+                  )}
+                  {page === 'services' && <ServicesPage key={user.tenantId} />}
+                  {page === 'installations' && <InstallationsPage key={user.tenantId} />}
+                  {page === 'inventory' && <InventoryPage key={user.tenantId} />}
+                  {page === 'backpack' && <BackpackPage key={user.tenantId} />}
+                  {page === 'network' && <NetworkPage key={user.tenantId} onNavigate={setPage} />}
+                  {page === 'maps' && <MapsPage key={user.tenantId} onNavigate={setPage} />}
+                  {page === 'messages' && (
+                    <MessagesPage
+                      key={user.tenantId}
+                      onGoToSettings={() => setPage('settings')}
+                    />
+                  )}
+                  {page === 'automation' && (
+                    <AutomationPage key={user.tenantId} />
+                  )}
+                  {page === 'settings' && (
+                    <SettingsPage key={user.tenantId} settings={settings} onSave={handleSaveSettings} />
+                  )}
+                </Suspense>
               </motion.div>
             </AnimatePresence>
           </div>

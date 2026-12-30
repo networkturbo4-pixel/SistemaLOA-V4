@@ -158,13 +158,22 @@ export async function computeBackpacks(
       tenantId,
       kind: { in: ['ASSIGNMENT', 'RETURN', 'DAMAGED', 'INSTALLATION'] },
     },
-    include: {
-      product: true,
+    select: {
+      productId: true,
+      kind: true,
+      quantity: true,
+      variantName: true,
+      serialMac: true,
+      unitCost: true,
+      notes: true,
+      staffName: true,
+      occurredAt: true,
+      createdAt: true,
     },
     orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
   });
 
-  // Map: userId -> Map<entryKey, { qty, assignedAt, product, variantName, serialMac, unitCost }>
+  // Map: userId -> Map<entryKey, { qty, assignedAt, productId, variantName, serialMac, unitCost }>
   const heldByUser = new Map<
     string,
     Map<
@@ -172,7 +181,7 @@ export async function computeBackpacks(
       {
         qty: number;
         assignedAt: string;
-        product: any;
+        productId: string;
         variantName: string;
         serialMac: string;
         unitCost: number;
@@ -185,7 +194,7 @@ export async function computeBackpacks(
   }
 
   for (const m of movements) {
-    if (!m.product) continue;
+    if (!m.productId) continue;
 
     // Resolver usuario dueño del movimiento
     let uid = extractUidFromNotes(m.notes);
@@ -212,10 +221,10 @@ export async function computeBackpacks(
         userMap.set(key, {
           qty: Math.round(qty * 100) / 100,
           assignedAt: occurredIso,
-          product: m.product,
+          productId: m.productId,
           variantName,
           serialMac,
-          unitCost: Number(m.unitCost) || Number(m.product.purchasePrice) || 0,
+          unitCost: Number(m.unitCost) || 0,
         });
       }
     } else if (m.kind === 'RETURN' || m.kind === 'DAMAGED' || m.kind === 'INSTALLATION') {
@@ -230,6 +239,41 @@ export async function computeBackpacks(
     }
   }
 
+  // Cargar una sola vez los productos que realmente están en alguna mochila
+  const activeProductIds = new Set<string>();
+  for (const userMap of heldByUser.values()) {
+    for (const entry of userMap.values()) {
+      activeProductIds.add(entry.productId);
+    }
+  }
+
+  const productById = new Map<string, any>();
+  if (activeProductIds.size > 0) {
+    const activeProducts = await prisma.inventoryProduct.findMany({
+      where: {
+        tenantId,
+        id: { in: Array.from(activeProductIds) },
+      },
+      select: {
+        id: true,
+        code: true,
+        barcode: true,
+        name: true,
+        productType: true,
+        category: true,
+        unit: true,
+        currency: true,
+        purchasePrice: true,
+        expiryControlEnabled: true,
+        expiryConfig: true,
+        photos: true,
+      },
+    });
+    for (const p of activeProducts) {
+      productById.set(p.id, p);
+    }
+  }
+
   return users.map((u) => {
     const userMap = heldByUser.get(u.id)!;
     const items: BackpackEntry[] = [];
@@ -240,12 +284,14 @@ export async function computeBackpacks(
     let dangerAlertsCount = 0;
 
     for (const [key, entry] of userMap.entries()) {
-      const p = entry.product;
+      const p = productById.get(entry.productId);
+      if (!p) continue;
+      const effectiveUnitCost = entry.unitCost || Number(p.purchasePrice) || 0;
       const pType = (p.productType === 'BULK' || p.productType === 'EPP'
         ? p.productType
         : 'SIMPLE') as 'SIMPLE' | 'BULK' | 'EPP';
       const photos = Array.isArray(p.photos) ? p.photos : [];
-      const itemValue = Math.round(entry.qty * entry.unitCost * 100) / 100;
+      const itemValue = Math.round(entry.qty * effectiveUnitCost * 100) / 100;
       const alerts = computeProductAlerts(p, entry.assignedAt);
 
       countsByType[pType] += 1;
@@ -264,7 +310,7 @@ export async function computeBackpacks(
         category: p.category || 'General',
         unit: p.unit || 'Unidad',
         currency: p.currency || 'PEN',
-        unitCost: entry.unitCost,
+        unitCost: effectiveUnitCost,
         variantName: entry.variantName,
         serialMac: entry.serialMac,
         quantity: entry.qty,

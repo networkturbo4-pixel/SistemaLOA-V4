@@ -37,27 +37,40 @@ export interface InventoryRequestItem {
   createdAt: string;
 }
 
+const requestsCache = new Map<string, InventoryRequestItem[]>();
+
 function getReqFile(tenantId: string): string {
   const safe = tenantId.replace(/[^a-zA-Z0-9_-]/g, '_');
   return path.join(REQ_DIR, `${safe}.json`);
 }
 
 function loadRequests(tenantId: string): InventoryRequestItem[] {
+  const cached = requestsCache.get(tenantId);
+  if (cached) return [...cached];
   const fp = getReqFile(tenantId);
   try {
     if (fs.existsSync(fp)) {
       const parsed = JSON.parse(fs.readFileSync(fp, 'utf-8'));
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        requestsCache.set(tenantId, parsed);
+        return [...parsed];
+      }
     }
   } catch {
     // ignore
   }
+  requestsCache.set(tenantId, []);
   return [];
 }
 
 function saveRequests(tenantId: string, list: InventoryRequestItem[]): void {
-  if (!fs.existsSync(REQ_DIR)) fs.mkdirSync(REQ_DIR, { recursive: true });
-  fs.writeFileSync(getReqFile(tenantId), JSON.stringify(list, null, 2), 'utf-8');
+  requestsCache.set(tenantId, [...list]);
+  const fp = getReqFile(tenantId);
+  const payload = JSON.stringify(list);
+  void fs.promises
+    .mkdir(REQ_DIR, { recursive: true })
+    .then(() => fs.promises.writeFile(fp, payload, 'utf-8'))
+    .catch((err) => console.error('[inventoryRequests] Error guardando solicitudes:', err));
 }
 
 function computeStatus(stock: number, minStock: number, currentStatus: string): string {
