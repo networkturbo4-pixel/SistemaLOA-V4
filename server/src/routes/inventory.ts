@@ -201,6 +201,7 @@ router.get(
     }
 
     const where: Prisma.InventoryProductWhereInput = { AND: andConditions };
+    const isLite = String(req.query.lite ?? '') === '1';
 
     const [total, items] = await Promise.all([
       prisma.inventoryProduct.count({ where }),
@@ -209,6 +210,7 @@ router.get(
         orderBy,
         skip,
         take: pageSize,
+        ...(isLite ? { omit: { photos: true } } : {}),
       }),
     ]);
 

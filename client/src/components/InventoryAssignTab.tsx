@@ -80,7 +80,7 @@ export function InventoryAssignTab() {
     try {
       const [bpRes, prodRes] = await Promise.all([
         apiRequest<BackpackResponse>('/inventory/backpack'),
-        apiRequest<InventoryProductListResponse>('/inventory/products?page=1&pageSize=200&sortBy=name&sortDir=asc'),
+        apiRequest<InventoryProductListResponse>('/inventory/products?page=1&pageSize=200&sortBy=name&sortDir=asc&lite=1'),
       ]);
       setBackpacks(bpRes.backpacks || []);
       setProducts(prodRes.items || []);
