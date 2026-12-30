@@ -218,7 +218,6 @@ model Client {
   @@index([tenantId, createdAt])
   @@index([tenantId, docNumber])
   @@index([docNumber])
-  @@index([serviceId])
 }
 
 model Receipt {
@@ -314,9 +313,6 @@ model InstallationAct {
   @@index([tenantId])
   @@index([tenantId, createdAt])
   @@index([clientId, createdAt])
-  @@index([assignedTechId])
-  @@index([responsibleTechId])
-  @@index([serviceId])
 }
 
 model InventoryProduct {
